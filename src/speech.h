@@ -10,10 +10,11 @@
 #endif
 
 // Built-in screen reader voice for radios whose only ESP32-driven audio path is the TEF668x wave generator
-// (the path of the audio cues), such as the DeepElec DP-666. eSpeak NG (English, voice variant "max") renders
+// (the path of the audio cues), such as the DeepElec DP-666. eSpeak NG renders
 // the text on core 0; the samples are played at 11025 per second through the offset field of the wave generator,
 // written straight into the ESP32 I2C controller at 1 MHz. The radio audio pauses while the voice speaks.
 
+const char *speechTr(const char *english); // UI language: preserve data / protocol strings
 void speechReserve();                       // first thing in setup(): eSpeak's own memory
 void speechBegin();                         // after the tuner has started
 void speechService();                       // from loop(): plays what has been rendered (blocks while speaking)
@@ -30,8 +31,19 @@ int speechRate();
 void speechSetVolume(int percent);           // 25 - 100
 int speechVolume();
 void speechRestoreVolume();
-void speechSetLithuanian(bool lt);          // voice: English (en+max) or Lithuanian (lt+max)
-bool speechLithuanian();                 // a volume tried while browsing is dropped unless accepted
+// eSpeak parameters, 0..100 in steps of 10; defaults: pitch 50, inflection 50.
+void speechSetPitch(int value);
+int speechPitch();
+void speechSetRange(int value);
+int speechRange();
+void speechRestoreProsody();
+enum SpeechVariant : byte { SPEECH_VOICE_DEFAULT, SPEECH_VOICE_MAX, SPEECH_VOICE_SANDRO };
+enum SpeechLanguage : byte { SPEECH_LANG_ENGLISH, SPEECH_LANG_POLISH, SPEECH_LANG_LITHUANIAN, SPEECH_LANGUAGE_COUNT };
+void speechSetLanguage(SpeechLanguage language);
+SpeechLanguage speechLanguage();
+void speechSetVariant(SpeechVariant variant);
+SpeechVariant speechVariant();
+byte speechVariantCount();
 static const int speechVolumes[] = {25, 40, 55, 70, 85, 100};
 static const byte SPEECH_VOLUME_COUNT = sizeof(speechVolumes) / sizeof(speechVolumes[0]);
 byte speechVolumeIndex(int percent);

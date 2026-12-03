@@ -1,0 +1,84 @@
+{
+  "espeak_tag": "1.52.0",
+  "espeak_commit": "4870adfa25b1a32b4361592f1be8a40337c58d6c",
+  "data_total_bytes": 547893,
+  "files": [
+    {
+      "path": "/mem/data/phontab",
+      "source_file": "phontab",
+      "size": 9596,
+      "sha256": "8899caa0f4ef8e97a6c5c2fdfffeba124e636c27812714be46c19f7a54029078"
+    },
+    {
+      "path": "/mem/data/phonindex",
+      "source_file": "phonindex",
+      "size": 7716,
+      "sha256": "26997dd44793e269b130e611174f3aa1a3c297180c7409f80202a4c59023de22"
+    },
+    {
+      "path": "/mem/data/phondata",
+      "source_file": "phondata",
+      "size": 248220,
+      "sha256": "c01ae3dc356263f0651a69c91ce8027ca69c896338e7b865a536ad8c628cb75b"
+    },
+    {
+      "path": "/mem/data/intonations",
+      "source_file": "intonations",
+      "size": 2584,
+      "sha256": "c4ff28c76c30cf7d9f07643e08ec39e68769ef648098269b5c0ab7731218e219",
+      "upstream_commit": "996c4d33ca7d11c926bf88ef5139dd4da62a1e11"
+    },
+    {
+      "path": "/mem/data/en_dict",
+      "source_file": "en_dict",
+      "size": 182212,
+      "sha256": "cee3f86e8610c6d243d87be27d6fd45e97a9b426fbf5b02c7413f6017921b120",
+      "upstream_commit": "996c4d33ca7d11c926bf88ef5139dd4da62a1e11"
+    },
+    {
+      "path": "/mem/data/lang/en",
+      "source_file": "lang/gmw/en",
+      "size": 140,
+      "sha256": "4605d5330801de3641c6e366d15f129ea1f5ffbce8722642aba01ace07ab9c83"
+    },
+    {
+      "path": "/mem/data/pl_dict",
+      "source_file": "pl_dict",
+      "size": 28755,
+      "sha256": "353d19e0978e44b564638267d88ddbc9b5a268282b9490b0fa7bcdf00dc47b3f",
+      "dictionary_revision": "private v26, main variant"
+    },
+    {
+      "path": "/mem/data/lang/pl",
+      "source_file": "lang/zlw/pl",
+      "size": 38,
+      "sha256": "83c586a2b724b24b9f98d21ade5022112c465ac446ca09930286980ceae1c781"
+    },
+    {
+      "path": "/mem/data/lt_dict",
+      "source_file": "lt_dict",
+      "size": 67849,
+      "sha256": "0f3eeadeaf9e746dbc72524acf0c613d54e7df69da3ed5b2a9676c505219f82f",
+      "upstream_commit": "996c4d33ca7d11c926bf88ef5139dd4da62a1e11"
+    },
+    {
+      "path": "/mem/data/lang/lt",
+      "source_file": "lang/bat/lt",
+      "size": 28,
+      "sha256": "7691c7ca1e79fc9728c70a0d22830eb113a0124bf96807e2a1ace3c6bf0c2f89",
+      "upstream_commit": "996c4d33ca7d11c926bf88ef5139dd4da62a1e11"
+    },
+    {
+      "path": "/mem/data/voices/!v/max",
+      "source_file": "voices/!v/max",
+      "size": 225,
+      "sha256": "c88f70a60a19e76a6774dfbd7664be639b9aa8aa587c680834c305ffa434aaaf"
+    },
+    {
+      "path": "/mem/data/voices/!v/sandro",
+      "source_file": "voices/!v/sandro",
+      "size": 530,
+      "sha256": "1b8c36a3ce35a27cbbabf4679df0264cd37f4c79b66aa1f4c310eb31b9c80490"
+    }
+  ]
+}

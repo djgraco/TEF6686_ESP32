@@ -5,10 +5,20 @@
 // A 7-byte {mode, offset} command written straight into the I2C controller at 1 MHz takes about 86 us, so 11025
 // samples per second fit (11671 measured); Arduino Wire reaches about 6300.
 //
-// eSpeak NG: espeak-ng/espeak-ng through pschatzmann/arduino-espeak-ng (GPLv3); English-only data in speech_data.h.
+// eSpeak NG: espeak-ng/espeak-ng through pschatzmann/arduino-espeak-ng (GPLv3); voice data in speech_data.h.
 #include "speech.h"
+#include "speech_locale.h"
+extern byte language;
+extern const char *textUI(uint16_t number);
+const char *speechTr(const char *english) {
+  if (language != 2) return english;
+  for (const SpeechTranslation &t : speechTranslations)
+    if (!strcmp(english, t.english)) return t.polish;
+  return english;
+}
 #include <Wire.h>
 #include <EEPROM.h>
+#include <atomic>
 #include "hal/i2c_ll.h"
 #include "soc/i2c_struct.h"
 #include "esp_cpu.h"
@@ -31,11 +41,33 @@ static const uint32_t RATE = 11025;   // samples per second to the TEF
 static const int32_t PEAK = 24000;    // offset peak (owner's choice in the DP-666 tests)
 
 static bool enabled = true;
-static volatile bool wantLithuanian = false, appliedLithuanian = false;
+static constexpr const char *englishVoices[] = {"en", "en+max"};
+static constexpr const char *polishVoices[] = {"pl", "pl+max", "pl+sandro"};
+static constexpr const char *lithuanianVoices[] = {"lt", "lt+max"};
+static constexpr byte ENGLISH_VARIANT_COUNT = sizeof(englishVoices) / sizeof(englishVoices[0]);
+static constexpr byte POLISH_VARIANT_COUNT = sizeof(polishVoices) / sizeof(polishVoices[0]);
+static constexpr byte LITHUANIAN_VARIANT_COUNT = sizeof(lithuanianVoices) / sizeof(lithuanianVoices[0]);
+static constexpr struct {
+  const char *const *voices;
+  byte count;
+  byte eepromCode;
+} voiceLanguages[SPEECH_LANGUAGE_COUNT] = {
+  {englishVoices, ENGLISH_VARIANT_COUNT, 0x45},
+  {polishVoices, POLISH_VARIANT_COUNT, 0x50},
+  {lithuanianVoices, LITHUANIAN_VARIANT_COUNT, 0x17},
+};
+static SpeechLanguage wantedLanguage = SPEECH_LANG_ENGLISH;
+static SpeechVariant wantedVariants[SPEECH_LANGUAGE_COUNT] = {
+  SPEECH_VOICE_MAX, SPEECH_VOICE_SANDRO, SPEECH_VOICE_MAX
+};
+static std::atomic<const char *> wantedVoice{englishVoices[SPEECH_VOICE_MAX]};
 static volatile int volumePct = 100;       // speech level, applied to the samples
 static int savedVolume = 100;
 static volatile bool engineFailed = false;
 static volatile int wantedRate = 200, appliedRate = 0;
+static volatile int wantedPitch = 50, wantedRange = 50;
+static int appliedPitch = -1, appliedRange = -1;
+static int savedPitch = 50, savedRange = 50;
 
 // ---- TEF wave generator -----------------------------------------------------------------------------------------
 static void fillCmd(uint8_t *b, int16_t mode, int16_t offset, int16_t amp = -600, int16_t f = 20) {
@@ -178,7 +210,8 @@ static void synthTask(void *) {
   DBG("[speech] %u data files added, calling begin\n", (unsigned)(sizeof speechDataFiles / sizeof speechDataFiles[0]));
   bool ok = espeak.begin(60);
   DBG("[speech] begin returned %d\n", ok);
-  ok = ok && espeak.setVoice("en+max");
+  const char *appliedVoice = wantedVoice.load(std::memory_order_relaxed);
+  ok = ok && espeak.setVoice(appliedVoice);
   DBG("[speech] eSpeak NG %s, free heap %u, largest block %u\n", ok ? "ready" : "FAILED", ESP.getFreeHeap(), heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
   if (!ok) {                               // not enough memory: the radio carries on without the voice
     engineFailed = true;
@@ -195,12 +228,20 @@ static void synthTask(void *) {
       DBG("[speech] skipped \"%s\": free heap %u, largest block %u\n", t.s, ESP.getFreeHeap(), heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
       continue;
     }
-    if (appliedLithuanian != wantLithuanian) {        // a voice change resets the rate, so it is applied again
-      appliedLithuanian = wantLithuanian;
-      espeak.setVoice(appliedLithuanian ? "lt+max" : "en+max");
+    const char *voice = wantedVoice.load(std::memory_order_relaxed);
+    if (appliedVoice != voice) {             // a voice change resets the speech parameters
+      if (!espeak.setVoice(voice)) {
+        DBG("[speech] could not select %s\n", voice);
+        renderedId = t.id;
+        continue;
+      }
+      appliedVoice = voice;
       appliedRate = 0;
+      appliedPitch = appliedRange = -1;
     }
     if (appliedRate != wantedRate) { espeak.setRate(wantedRate); appliedRate = wantedRate; }
+    if (appliedPitch != wantedPitch) { espeak.setPitch(wantedPitch); appliedPitch = wantedPitch; }
+    if (appliedRange != wantedRange) { espeak.setPitchRange(wantedRange); appliedRange = wantedRange; }
     renderId = t.id;
     sink.reset();
     synthBusy = true;
@@ -217,10 +258,10 @@ static void synthTask(void *) {
 static String forSpeech(String t) {
   static const char *const swaps[][2] = {
     {"dB\xC2\xB5V", " dB microvolt"}, {"dBuV", " dB microvolt"}, {"dBf", " dB femtowatt"}, {"\xC2\xB5s", " microseconds"},
-    {"WPM", " words per minute"}, {"MHz", " megahertz"}, {"kHz", " kilohertz"}, {"Hz", " hertz"}, {"%", " percent"}, {"...", " "},
+    {"dBμV", " dB microvolt"}, {"μs", " microseconds"}, {"WPM", " words per minute"}, {"MHz", " megahertz"}, {"kHz", " kilohertz"}, {"Hz", " hertz"}, {"%", " percent"}, {"...", " "},
     {"\n", ", "}, {">", " "}, {"<", " "}, {"&", " and "}, {"_", " "},
   };
-  for (auto &s : swaps) t.replace(s[0], s[1]);
+  for (auto &s : swaps) t.replace(s[0], speechTr(s[1]));
   t.trim();
   return t;
 }
@@ -268,7 +309,12 @@ static const uint32_t STACK_BYTES = 16384;
 static TaskHandle_t synthHandle = nullptr;
 
 // EEPROM: the bytes of the removed games' scores; values that do not fit mean "default".
-static const int EE_SPEECH_ON = 2303, EE_SPEECH_RATE = 2304, EE_SPEECH_VOLUME = 2306, EE_SPEECH_VOICE = 2309, EE_SPEECH_RATE_IDX = 2315;   // 0x5A = off; rate stored as wpm / 2
+static const int EE_SPEECH_ON = 2303, EE_SPEECH_RATE = 2304, EE_SPEECH_VOLUME = 2306, EE_SPEECH_VOICE = 2309, EE_SPEECH_RATE_IDX = 2315, EE_SPEECH_PITCH = 2316, EE_SPEECH_RANGE = 2317;   // 0x5A = off; rate stored as wpm / 2
+static const int EE_SPEECH_VARIANTS = 2320;
+// The first six values are the original v9 English/Polish preferences, with Lithuanian Max.
+// The next six encode the same preferences with Lithuanian Default.
+static const byte SPEECH_VARIANT_BASE = 0x80;
+static const byte LEGACY_VARIANT_COUNT = ENGLISH_VARIANT_COUNT * POLISH_VARIANT_COUNT;
 static int savedRate = 200;
 
 byte speechRateIndex(int wpm) {
@@ -286,7 +332,23 @@ void speechLoadSettings() {
   int v = EEPROM.readByte(EE_SPEECH_VOLUME);
   volumePct = (v >= 25 && v <= 100) ? speechVolumes[speechVolumeIndex(v)] : 100;
   savedVolume = volumePct;
-  wantLithuanian = EEPROM.readByte(EE_SPEECH_VOICE) == 0x17;   // 0x17 = Lithuanian
+  // Encoded indices distinguish our settings from erased / old games' bytes.
+  byte pitch = EEPROM.readByte(EE_SPEECH_PITCH), range = EEPROM.readByte(EE_SPEECH_RANGE);
+  wantedPitch = savedPitch = pitch >= 0x80 && pitch <= 0x8A ? (pitch - 0x80) * 10 : 50;
+  wantedRange = savedRange = range >= 0x80 && range <= 0x8A ? (range - 0x80) * 10 : 50;
+  const byte variants = EEPROM.readByte(EE_SPEECH_VARIANTS) - SPEECH_VARIANT_BASE;
+  const bool haveVariants = variants < LEGACY_VARIANT_COUNT * LITHUANIAN_VARIANT_COUNT;
+  const byte legacyVariants = variants % LEGACY_VARIANT_COUNT;
+  wantedVariants[SPEECH_LANG_ENGLISH] = haveVariants ? static_cast<SpeechVariant>(legacyVariants % ENGLISH_VARIANT_COUNT) : SPEECH_VOICE_MAX;
+  wantedVariants[SPEECH_LANG_POLISH] = haveVariants ? static_cast<SpeechVariant>(legacyVariants / ENGLISH_VARIANT_COUNT) : SPEECH_VOICE_SANDRO;
+  wantedVariants[SPEECH_LANG_LITHUANIAN] = haveVariants && variants >= LEGACY_VARIANT_COUNT ? SPEECH_VOICE_DEFAULT : SPEECH_VOICE_MAX;
+
+  const byte savedLanguage = EEPROM.readByte(EE_SPEECH_VOICE);
+  SpeechLanguage language = SPEECH_LANG_ENGLISH;
+  for (byte i = 0; i < SPEECH_LANGUAGE_COUNT; ++i) {
+    if (voiceLanguages[i].eepromCode == savedLanguage) language = static_cast<SpeechLanguage>(i);
+  }
+  speechSetLanguage(language);
 }
 void speechSaveSettings() {
   savedRate = wantedRate;
@@ -294,16 +356,39 @@ void speechSaveSettings() {
   EEPROM.writeByte(EE_SPEECH_RATE, savedRate > 510 ? 255 : savedRate / 2);
   EEPROM.writeByte(EE_SPEECH_RATE_IDX, speechRateIndex(savedRate));
   EEPROM.writeByte(EE_SPEECH_VOLUME, volumePct);
-  EEPROM.writeByte(EE_SPEECH_VOICE, wantLithuanian ? 0x17 : 0);
+  EEPROM.writeByte(EE_SPEECH_VOICE, voiceLanguages[wantedLanguage].eepromCode);
+  const byte legacyVariants = wantedVariants[SPEECH_LANG_POLISH] * ENGLISH_VARIANT_COUNT + wantedVariants[SPEECH_LANG_ENGLISH];
+  const byte lithuanianOffset = wantedVariants[SPEECH_LANG_LITHUANIAN] == SPEECH_VOICE_DEFAULT ? LEGACY_VARIANT_COUNT : 0;
+  EEPROM.writeByte(EE_SPEECH_VARIANTS, SPEECH_VARIANT_BASE + legacyVariants + lithuanianOffset);
   savedVolume = volumePct;
+  EEPROM.writeByte(EE_SPEECH_PITCH, 0x80 + wantedPitch / 10);
+  EEPROM.writeByte(EE_SPEECH_RANGE, 0x80 + wantedRange / 10);
+  savedPitch = wantedPitch;
+  savedRange = wantedRange;
   EEPROM.commit();
 }
 int speechSavedRate() { return savedRate; }
 void speechSetVolume(int percent) { volumePct = constrain(percent, 25, 100); }
 void speechRestoreVolume() { volumePct = savedVolume; }
 int speechVolume() { return volumePct; }
-void speechSetLithuanian(bool lt) { wantLithuanian = lt; }
-bool speechLithuanian() { return wantLithuanian; }
+void speechSetPitch(int value) { wantedPitch = ((constrain(value, 0, 100) + 5) / 10) * 10; }
+int speechPitch() { return wantedPitch; }
+void speechSetRange(int value) { wantedRange = ((constrain(value, 0, 100) + 5) / 10) * 10; }
+int speechRange() { return wantedRange; }
+void speechRestoreProsody() { wantedPitch = savedPitch; wantedRange = savedRange; }
+void speechSetLanguage(SpeechLanguage language) {
+  if (language >= SPEECH_LANGUAGE_COUNT) return;
+  wantedLanguage = language;
+  wantedVoice.store(voiceLanguages[language].voices[wantedVariants[language]], std::memory_order_relaxed);
+}
+SpeechLanguage speechLanguage() { return wantedLanguage; }
+byte speechVariantCount() { return voiceLanguages[wantedLanguage].count; }
+SpeechVariant speechVariant() { return wantedVariants[wantedLanguage]; }
+void speechSetVariant(SpeechVariant variant) {
+  if (variant >= speechVariantCount()) return;
+  wantedVariants[wantedLanguage] = variant;
+  speechSetLanguage(wantedLanguage);
+}
 byte speechVolumeIndex(int p) {
   byte best = 0;
   for (byte i = 0; i < SPEECH_VOLUME_COUNT; i++) if (abs(speechVolumes[i] - p) < abs(speechVolumes[best] - p)) best = i;
@@ -407,13 +492,23 @@ bool speechCapturing() { return captureDepth > 0 && muteDepth == 0; }
 
 void speechNoteShortened(const String &full, const String &shown) { shortFull = full; shortShown = shown; }
 
+static bool speechIsUsageHint(const String &text) {
+  // Match known UI hints in either UI language; never filter arbitrary warning / RDS text.
+  static const uint16_t hints[] = {32, 33, 184, 329, 333};
+  for (uint16_t entry : hints) if (text == textUI(entry)) return true;
+  return false;
+}
+
 void speechCaptureAdd(const String &text) {
   if (!speechCapturing()) return;
   String t = (shortShown.length() && text == shortShown) ? shortFull : text;
   t.trim();
   if (!t.length()) return;
-  if (t == "PRESS MODE TO EXIT AND STORE") t = "Menu";       // the main menu has just opened
-  else if (t.startsWith("PRESS ")) return;                   // other button hints: noise for the voice
+  t = speechTr(t.c_str());
+  if (speechIsUsageHint(t) || t.startsWith("PRESS ")) {
+    if (t == textUI(32)) t = speechTr("Menu"); // keep a short indication when the menu opens
+    else return;
+  }
   if (captureText.length()) {
     if (captureText.endsWith(t)) return;   // drawn twice (shadow, highlight)
     captureText += ", ";
