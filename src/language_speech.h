@@ -1,7 +1,7 @@
 #ifndef LANGUAGE_H
 #define LANGUAGE_H
 // Compact English / Polish menu data, original EEPROM language codes 0 and 2.
-static const char* const myLanguage[2][379] PROGMEM = {
+static const char* const myLanguage[2][384] PROGMEM = {
   {
     "English", // 0
     "Rotary direction changed", // 1
@@ -363,8 +363,8 @@ static const char* const myLanguage[2][379] PROGMEM = {
     "Screen off", // 357
     "SCREEN READER", // 358
     "Voice", // 359
-    "English Max", // 360
-    "Polish Sandro", // 361
+    "English", // 360
+    "Polish", // 361
     "Speech detail", // 362
     "Full", // 363
     "Brief", // 364
@@ -382,6 +382,11 @@ static const char* const myLanguage[2][379] PROGMEM = {
     "Voice pitch", // 376
     "Read usage hints", // 377
     "Read typed digits", // 378
+    "Speech language", // 379
+    "Voice variant", // 380
+    "Default", // 381
+    "Max", // 382
+    "Sandro", // 383
   },
   {
     "Polski", // 0
@@ -744,8 +749,8 @@ static const char* const myLanguage[2][379] PROGMEM = {
     "Wygaszanie ekranu", // 357
     "CZYTNIK EKRANU", // 358
     "Głos", // 359
-    "Angielski Max", // 360
-    "Polski Sandro", // 361
+    "Angielski", // 360
+    "Polski", // 361
     "Zakres komunikatów", // 362
     "Pełny", // 363
     "Skrócony", // 364
@@ -763,6 +768,11 @@ static const char* const myLanguage[2][379] PROGMEM = {
     "Wysokość głosu", // 376
     "Odczytuj wskazówki użytkowania", // 377
     "Odczytuj wpisywane cyfry", // 378
+    "Język mowy", // 379
+    "Wariant głosu", // 380
+    "Domyślny", // 381
+    "Max", // 382
+    "Sandro", // 383
   },
 };
 #endif

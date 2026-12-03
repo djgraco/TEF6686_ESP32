@@ -6322,10 +6322,10 @@ int SetupMenuLabel(byte page, byte item) {
 #ifdef SPEECH_ENGLISH_ONLY
   const int device[] = {108, 338, 339, 341, 350, 342, 372, 356, 343};   // + Screen reader (a page of its own)
   const int speechPage[] = {352, 353, 354, 359, 357, 362, 365, 366, 367, 368};  // speech, rate, volume, voice, screen off,
-  const int voicePage[] = {359, 375, 376};
+  const int voicePage[] = {379, 380, 375, 376};
   const int detailPage[] = {362, 377, 378};
   if (page == SPEECHDETAILSETTINGS && item < sizeof(detailPage) / sizeof(detailPage[0])) return detailPage[item];
-  if (page == VOICESETTINGS && item < 3) return voicePage[item];
+  if (page == VOICESETTINGS && item < sizeof(voicePage) / sizeof(voicePage[0])) return voicePage[item];
   if (page == SPEECHSETTINGS && item < 10) return speechPage[item];   // verbosity, signal, hourly, auto RT, tuning delay
 #else
   const int device[] = {108, 338, 339, 341, 350, 342, 372, 343};
@@ -6345,8 +6345,9 @@ static byte SetupCurrentValue(byte page, byte item) {
   if (page == VOICESETTINGS) {
     switch (item) {
       case 0: return speechPolish();
-      case 1: return speechRange() / 10;
-      case 2: return speechPitch() / 10;
+      case 1: return speechVariant();
+      case 2: return speechRange() / 10;
+      case 3: return speechPitch() / 10;
     }
   }
   if (page == SPEECHSETTINGS) {
@@ -6390,9 +6391,10 @@ static String SetupValueText(byte page, byte item, byte value) {
   if (page == SPEECHSETTINGS && item == 1) return String(speechRates[value]) + " WPM";
   if (page == SPEECHSETTINGS && item == 2) return String(speechVolumes[value]) + "%";
   if (page == VOICESETTINGS && item == 0) return textUI(value ? 361 : 360);
+  if (page == VOICESETTINGS && item == 1) return textUI(381 + value);
   if (page == SPEECHDETAILSETTINGS && item == 0) return textUI(value ? 364 : 363);
   if (page == SPEECHSETTINGS && item == 9) return textUI(value == 3 ? 374 : 369 + value);
-  if (page == VOICESETTINGS && (item == 1 || item == 2)) return String(value * 10);
+  if (page == VOICESETTINGS && (item == 2 || item == 3)) return String(value * 10);
   return textUI(value ? 31 : 30);
 }
 String SetupMenuValue(byte page, byte item) {
@@ -6461,13 +6463,14 @@ static byte SetupValueCount() {
   if (menupage == SPEECHSETTINGS && menuitem == 1) count = SPEECH_RATE_COUNT;
   if (menupage == SPEECHSETTINGS && menuitem == 2) count = SPEECH_VOLUME_COUNT;
   if (menupage == SPEECHSETTINGS && menuitem == 9) count = 4;
-  if (menupage == VOICESETTINGS && (menuitem == 1 || menuitem == 2)) count = 11;
+  if (menupage == VOICESETTINGS && menuitem == 1) count = speechVariantCount();
+  if (menupage == VOICESETTINGS && (menuitem == 2 || menuitem == 3)) count = 11;
   return count;
 }
 static void CueSetupValue() {
   if (meterCalibrationActive) return;
   const byte count = SetupValueCount();
-  if (count == 2) cueOnOff(setupValue); else cuePosition(setupValue, count);
+  if (count == 2 && menupage != VOICESETTINGS) cueOnOff(setupValue); else cuePosition(setupValue, count);
 }
 void OpenSetupMenu() {
   SpeechCapture speechMenu(true);
@@ -6495,8 +6498,8 @@ void AdjustSetupMenu(bool dir) {
   setupValue = (setupValue + (dir ? 1 : count - 1)) % count;
   if (menupage == SPEECHSETTINGS && menuitem == 1) speechSetRate(speechRates[setupValue]);   // heard at once
   if (menupage == SPEECHSETTINGS && menuitem == 2) speechSetVolume(speechVolumes[setupValue]);
-  if (menupage == VOICESETTINGS && menuitem == 1) speechSetRange(setupValue * 10);
-  if (menupage == VOICESETTINGS && menuitem == 2) speechSetPitch(setupValue * 10);
+  if (menupage == VOICESETTINGS && menuitem == 2) speechSetRange(setupValue * 10);
+  if (menupage == VOICESETTINGS && menuitem == 3) speechSetPitch(setupValue * 10);
   DrawSetupValue();
   CueSetupValue();
 }
@@ -6543,8 +6546,9 @@ void AcceptSetupMenu() {
   } else if (menupage == VOICESETTINGS) {
     switch (menuitem) {
       case 0: speechSetPolish(setupValue); break;
-      case 1: speechSetRange(setupValue * 10); break;
-      case 2: speechSetPitch(setupValue * 10); break;
+      case 1: speechSetVariant(static_cast<SpeechVariant>(setupValue)); break;
+      case 2: speechSetRange(setupValue * 10); break;
+      case 3: speechSetPitch(setupValue * 10); break;
     }
     speechSaveSettings();
   } else if (menupage == DEVICESETTINGS) {

@@ -57,7 +57,7 @@ script source has the same partition layout.
 
 ## Accessibility features
 
-- **Voice**: eSpeak NG, Polish Sandro (`pl+sandro`) or English Max (`en+max`). Menus are available in Polish and English.
+- **Voice**: eSpeak NG, with separate speech language and voice variant settings. Polish has Default, Max and Sandro. English has Default and Max. Each language remembers its variant. Menus are available in Polish and English.
 - **Everything is spoken**: frequency, band, mode, bandwidth, step, stereo, signal, menus with
   "N of M" position and current value, buttons, the frequency keypad, the band picker and warnings.
 - **RDS**: station name (PS) and programme type after tuning, radio text (manual or automatic),
@@ -90,7 +90,7 @@ The DP-666 keypad works with the screen off.
 - Speech on/off
 - Speech rate: 80-450 wpm natively, 500-900 wpm with [sonic](https://github.com/waywardgeek/sonic)
 - Speech volume
-- Voice, inflection and pitch
+- Voice (speech language, voice variant, inflection and pitch)
 - Screen off (screen curtain)
 - Speech detail (full / brief), usage hints and read typed digits
 - Signal after tuning

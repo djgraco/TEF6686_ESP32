@@ -10,7 +10,7 @@
 #endif
 
 // Built-in screen reader voice for radios whose only ESP32-driven audio path is the TEF668x wave generator
-// (the path of the audio cues), such as the DeepElec DP-666. eSpeak NG (Polish Sandro or English Max) renders
+// (the path of the audio cues), such as the DeepElec DP-666. eSpeak NG renders
 // the text on core 0; the samples are played at 11025 per second through the offset field of the wave generator,
 // written straight into the ESP32 I2C controller at 1 MHz. The radio audio pauses while the voice speaks.
 
@@ -38,8 +38,12 @@ int speechPitch();
 void speechSetRange(int value);
 int speechRange();
 void speechRestoreProsody();
-void speechSetPolish(bool pl);             // voice: English (en+max) or Polish (pl+sandro)
+enum SpeechVariant : byte { SPEECH_VOICE_DEFAULT, SPEECH_VOICE_MAX, SPEECH_VOICE_SANDRO };
+void speechSetPolish(bool pl);
 bool speechPolish();
+void speechSetVariant(SpeechVariant variant);
+SpeechVariant speechVariant();
+byte speechVariantCount();
 static const int speechVolumes[] = {25, 40, 55, 70, 85, 100};
 static const byte SPEECH_VOLUME_COUNT = sizeof(speechVolumes) / sizeof(speechVolumes[0]);
 byte speechVolumeIndex(int percent);
