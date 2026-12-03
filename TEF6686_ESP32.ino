@@ -15,14 +15,15 @@ using fs::FS;
 #include <SPIFFS.h>
 #include "src/NTPupdate.h"
 #include "src/WiFiConnect.h"
-#ifdef SPEECH_ENGLISH_ONLY             // speech build: English menus, Latin/Greek/symbol glyphs only
+#ifdef SPEECH_ENGLISH_ONLY             // compact English/Polish menus, Latin/Greek/symbol glyphs only
 #include "src/FONT16_EN.h"
 #include "src/FONT28_EN.h"
-#include "src/language_en.h"
+#include "src/language_speech.h"
 #else
 #include "src/FONT16.h"
 #endif
 #include "src/speech.h"
+#include "src/dx_key.h"
 #include "driver/gpio.h"
 #include "rom/gpio.h"
 #include "soc/gpio_sig_map.h"
@@ -36,9 +37,13 @@ bool amWide = false;                    // AM "wide audio": the TEF's weak-signa
 bool amCar = false;                     // AM noise reduction (AM settings), NXP field values
 bool speechBrief = false, speechSignalAfterTune = false, speechHourly = false;   // screen reader settings
 bool speechAutoRT = false;
-byte speechTuneDelayIdx = 1;            // 0 short 250 ms, 1 normal 450 ms, 2 long 900 ms
+bool speechHints = false;              // optional button hints, off by default
+bool speechReadDigits = true;          // read the entry after a digit is typed
+byte speechTuneDelayIdx = 3;            // 0/1/2 automatic delays; 3 on request (default)
 #define speechTuneDelay() ((uint32_t)(speechTuneDelayIdx == 0 ? 250 : speechTuneDelayIdx == 2 ? 900 : 450))
 bool screenDarkSet = true;              // screen reader: screen curtain (on by default)
+static const int EE_SPEECH_DIGITS = 2319;
+static const byte SPEECH_DIGITS_OFF = 0xD6;  // any other value leaves digit echo on
 static const int EE_AM_WIDE = 2305;     // a byte of the removed games' scores; 0xA5 = on
 
 byte ssbMode = 0, ssbOpen = 0;          // experimental: 1 = LSB, 2 = USB (AM receiver, 3 kHz filter, tuned 1 kHz beside)
@@ -123,6 +128,7 @@ byte freqPickerSel;
 byte freqPickerBands[5];
 int freqPickerFreqs[5];
 bool freqKeypadEnabled = true;
+bool keypadCurrentBand = false;
 bool arsdisplay;
 byte freqInputBand;
 byte freqKeyFocus;
@@ -253,9 +259,9 @@ byte freqoldcount;
 byte HighCutLevel;
 byte HighCutOffset;
 #ifdef SPEECH_ENGLISH_ONLY
-byte items[13] = {10, static_cast<byte>(dynamicspi ? 10 : 9), 7, 10, 10, 10, 10, 10, 10, 9, 4, 8, 10};   // AM + noise reduction; Device + Screen reader; Screen reader page
+byte items[15] = {10, static_cast<byte>(dynamicspi ? 10 : 9), 7, 10, 10, 10, 10, 10, 10, 9, 4, 9, 10, 3, 3};   // AM + noise reduction; Device + Screen reader; Screen reader page
 #else
-byte items[13] = {10, static_cast<byte>(dynamicspi ? 10 : 9), 7, 10, 10, 10, 9, 10, 10, 9, 4, 7, 0};
+byte items[15] = {10, static_cast<byte>(dynamicspi ? 10 : 9), 7, 10, 10, 10, 9, 10, 10, 9, 4, 8, 0, 0, 0};
 #endif
 byte iMSEQ;
 byte iMSset;
@@ -369,6 +375,7 @@ int SecondaryColorSmooth;
 int SNRupdatetimer;
 int Sqstatusold;
 int Squelch;
+static bool squelchSampled;
 int Squelchold;
 int SStatusold;
 int Stereostatus;
@@ -697,6 +704,7 @@ void setup() {
 
   // An erased or new byte reads 0xFF and means enabled; existing settings are kept.
   freqKeypadEnabled = EEPROM.readByte(EE_BYTE_FREQ_KEYPAD) != 0;
+  keypadCurrentBand = EEPROM.readByte(EE_BYTE_KEYPAD_CURRENT_BAND) == 1;
   // A build with ARS defined in the TFT_eSPI User_Setup keeps working: the panel type
   // defaults to ARS until it is set in the menu (a new byte reads 0xFF).
 #ifdef ARS
@@ -724,7 +732,7 @@ void setup() {
   softmutefm = EEPROM.readByte(EE_BYTE_SOFTMUTEFM);
   frequency_AM = EEPROM.readUInt(EE_UINT16_FREQUENCY_AM);
   language = EEPROM.readByte(EE_BYTE_LANGUAGE);
-  if (language >= sizeof(myLanguage) / sizeof(myLanguage[0])) language = 0;   // only English in this build
+  if (language != 0 && language != 2) language = 2;   // original codes: English 0, Polish 2
   showrdserrors = EEPROM.readByte(EE_BYTE_SHOWRDSERRORS);
   TEF = EEPROM.readByte(EE_BYTE_TEF);
   displayflip = EEPROM.readByte(EE_BYTE_DISPLAYFLIP);
@@ -972,7 +980,7 @@ void setup() {
     speechSetEnabled(!speechEnabled());
     speechSaveSettings();
     speechToggledAtBoot = true;
-    Infoboxprint(speechEnabled() ? "Speech on" : "Speech off");
+    Infoboxprint(speechEnabled() ? speechTr("Speech on") : speechTr("Speech off"));
     tftPrint(ACENTER, textUI(2), 155, 130, ActiveColor, ActiveColorSmooth, 28);
     while (digitalRead(MODEBUTTON) == LOW || digitalRead(BANDBUTTON) == LOW) delay(50);
   }
@@ -1188,7 +1196,7 @@ void setup() {
     Data_Accelerator = fast;
   };
   speechBegin();                     // built-in voice
-  applyScreenDark();                 // screen reader: panel and backlight off (setting) (eSpeak NG en+max through the TEF wave generator)
+  applyScreenDark();                 // screen reader: panel and backlight off (setting) (eSpeak NG through the TEF wave generator)
   speechAbortCheck = [] {               // any control stops the voice; the loop then does what was asked
     if (rotary != 0 || digitalRead(ROTARY_BUTTON) == LOW || digitalRead(MODEBUTTON) == LOW ||
         digitalRead(BANDBUTTON) == LOW || digitalRead(BWBUTTON) == LOW) return true;
@@ -1203,11 +1211,8 @@ void setup() {
     return ((~raw) & 0x0FFF) != 0;
   };
   if (speechToggledAtBoot && !speechEnabled()) cueOnOff(false);          // off: a falling beep instead of words
-  {
-    String hello = speechTakeEarly() + (speechToggledAtBoot ? "Speech on. Radio ready" : "Radio ready");
-    if (!speechBrief && batterydetect) hello += ", battery " + speechBatteryText().substring(0, speechBatteryText().indexOf(','));
-    speak(hello + ".");
-  }
+  String earlySpeech = speechTakeEarly();
+  if (earlySpeech.length()) speak(earlySpeech);
 }
 
 // The frequency as it is shown, for the voice.
@@ -1216,27 +1221,27 @@ static String speechFrequencyText() {
     unsigned int f = band == BAND_FM ? frequency + ConverterSet * 100 : frequency_OIRT;   // as on the display
     String dec = String(f % 100 + 100).substring(1);   // two decimals, trailing zero dropped
     if (dec.endsWith("0")) dec.remove(1);
-    return String(f / 100) + (dec == "0" ? "" : "." + dec) + " megahertz";
+    return String(f / 100) + (dec == "0" ? "" : "." + dec) + speechTr(" megahertz");
   }
   if (ssbMode && band > BAND_GAP) {      // SSB: to the tens of hertz
     int32_t hz = (int32_t)frequency_AM * 1000 + ssbFineHz;
     String f = String(hz / 1000000) + "." + String(hz % 1000000 / 10 + 100000).substring(1);
     while (f.endsWith("0")) f.remove(f.length() - 1);
     if (f.endsWith(".")) f.remove(f.length() - 1);
-    return f + " megahertz" + (ssbMode == 1 ? ", L S B" : ", U S B");
+    return f + speechTr(" megahertz") + (ssbMode == 1 ? ", L S B" : ", U S B");
   }
   if (frequency_AM >= 2000) {
     String m = String(frequency_AM / 1000) + "." + String(frequency_AM % 1000 + 1000).substring(1);
     while (m.endsWith("0")) m.remove(m.length() - 1);
     if (m.endsWith(".")) m.remove(m.length() - 1);
-    return m + " megahertz" + (ssbMode == 1 ? ", L S B" : ssbMode == 2 ? ", U S B" : "");
+    return m + speechTr(" megahertz") + (ssbMode == 1 ? ", L S B" : ssbMode == 2 ? ", U S B" : "");
   }
-  return String(frequency_AM) + " kilohertz" + (ssbMode == 1 ? ", L S B" : ssbMode == 2 ? ", U S B" : "");
+  return String(frequency_AM) + speechTr(" kilohertz") + (ssbMode == 1 ? ", L S B" : ssbMode == 2 ? ", U S B" : "");
 }
 
 static const char *speechBandName(byte b) {
   static const char *const names[] = {"O I R T", "F M", "", "Long wave", "Medium wave", "Short wave", "Air band"};
-  return b < sizeof(names) / sizeof(names[0]) ? names[b] : "";
+  return b < sizeof(names) / sizeof(names[0]) ? speechTr(names[b]) : "";
 }
 
 // Says the frequency when it has stopped changing for a moment (tuning, band change, memory, seek), with the band
@@ -1249,6 +1254,9 @@ static void speechWatchFrequency() {
   static bool pending = true, wasAway = false, psPending = false;
   static String psSeen;
   static uint32_t psSince = 0;
+  if (speechTuneDelayIdx == 3 || scandxmode) {
+    pending = psPending = false; speechTunedAt = 0; wasAway = true; return;
+  }
   const bool away = menu || BWtune || freqkeypadtune || freqBandPicker;
   if (away) { wasAway = true; return; }
   if (wasAway) { wasAway = false; pending = true; changedAt = millis() - speechTuneDelay(); }   // back on the main screen
@@ -1263,14 +1271,14 @@ static void speechWatchFrequency() {
     if (shownBand != lastBand) { s = String(speechBandName(shownBand)) + ", "; lastBand = shownBand; }
     if (tunemode != lastMode) {
       static const char *const modes[] = {"Manual", "Auto", "Memory", "Broadcast band"};
-      if (tunemode < sizeof(modes) / sizeof(modes[0]) && tunemode != TUNE_MEM) s += String(modes[tunemode]) + ", ";
+      if (tunemode < sizeof(modes) / sizeof(modes[0]) && tunemode != TUNE_MEM) s += String(speechTr(modes[tunemode])) + ", ";
     }
     if (tunemode == TUNE_MEM && (memorypos != lastMem || tunemode != lastMode)) {
-      s += "Memory " + String(memorypos + 1) + (IsStationEmpty() ? ", empty, " : ", ");
+      s += speechTr("Memory ") + String(memorypos + 1) + (IsStationEmpty() ? speechTr(", empty, ") : ", ");
     }
     lastMode = tunemode;
     lastMem = memorypos;
-    if (speechAFJumped) { s = "Alternative frequency, " + s; speechAFJumped = false; }
+    if (speechAFJumped) { s = speechTr("Alternative frequency, ") + s; speechAFJumped = false; }
     speak(s + speechFrequencyText());
     speechTunedAt = millis();
   }
@@ -1280,8 +1288,12 @@ static void speechWatchFrequency() {
     if (ps != psSeen) { psSeen = ps; psSince = millis(); }
     else if (ps.length() && millis() - psSince > 1000 && !speechBusy()) {
       psPending = false;
-      String pty = radio.rds.stationType; pty.trim();
-      speak(ps + (!speechBrief && pty.length() && pty != "None" ? ", " + pty : ""));   // Full: with the programme type
+      if (!speechBrief && radio.rds.stationTypeCode > 0 && radio.rds.stationTypeCode < 32) {
+        String pty = radio.rds.region == 0 ? textUI(228 + radio.rds.stationTypeCode) : radio.rds.stationType;
+        pty.trim();
+        if (pty.length()) ps += ", " + pty;
+      }
+      speak(ps);
     }
     if (millis() - changedAt > 30000) psPending = false;
   }
@@ -1290,16 +1302,17 @@ static void speechWatchFrequency() {
 
 // ---- events that only beeped before: watched here, said when they change ----------------------------------------
 static String speechStepText() {
-  if (stepsize == 0) return "Step normal";
+  if (stepsize == 0) return speechTr("Step normal");
   static const char *const fm[] = {"", "10 kilohertz", "100 kilohertz", "1 megahertz", "10 megahertz"};
   static const char *const am[] = {"", "1 kilohertz", "10 kilohertz", "100 kilohertz", "1 megahertz"};
-  return String("Step ") + (band < BAND_GAP ? fm[stepsize % 5] : am[stepsize % 5]);
+  return String(speechTr("Step ")) + (band < BAND_GAP ? speechTr(fm[stepsize % 5]) : speechTr(am[stepsize % 5]));
 }
 static void speechWatchEvents() {
   static bool first = true;
   static byte lastStep, lastIMS, lastEQ;
   static bool lastStereo, lastSeek, lastStore, lastTA, lastCo;
   static int lastSquelch;
+  static bool squelchSpeechReady;
   static uint32_t squelchAt = 0, coAt = 0, batAt = 0, totWarnedFor = 0;
   static String lastMIBand;
   static int lastBatStep = 100;
@@ -1314,36 +1327,42 @@ static void speechWatchEvents() {
   if (StereoToggle != lastStereo && band < BAND_GAP) { lastStereo = StereoToggle; speak(StereoToggle ? "Stereo" : "Mono"); }
   if ((iMSset != lastIMS || EQset != lastEQ) && !BWtune) {     // in the selector the buttons speak for themselves
     lastIMS = iMSset; lastEQ = EQset;
-    speak(String("i M S ") + (!iMSset ? "on" : "off") + ", E Q " + (!EQset ? "on" : "off"));
+    speak(String("i M S ") + (!iMSset ? speechTr("on") : speechTr("off")) + ", E Q " + (!EQset ? speechTr("on") : speechTr("off")));
   }
   if (BWtune) { lastIMS = iMSset; lastEQ = EQset; }
   if (seek != lastSeek) {
     lastSeek = seek;
-    if (seek) speak(direction ? "Seeking up" : "Seeking down");
+    if (seek) speak(direction ? speechTr("Seeking up") : speechTr("Seeking down"));
   }
   if (memorystore != lastStore) {
     lastStore = memorystore;
-    if (memorystore) speak("Store to memory " + String(memorypos + 1) + (IsStationEmpty() ? "" : ", in use") + (speechBrief ? "" : ". Turn to choose, press to store."));
-    else speak(IsStationEmpty() ? "Memory " + String(memorypos + 1) + " cleared" : "Stored in memory " + String(memorypos + 1));
+    if (memorystore) speak(speechTr("Store to memory ") + String(memorypos + 1) + (IsStationEmpty() ? "" : speechTr(", in use")) + (speechHints ? speechTr(". Turn to choose, press to store.") : ""));
+    else speak(IsStationEmpty() ? speechTr("Memory ") + String(memorypos + 1) + speechTr(" cleared") : speechTr("Stored in memory ") + String(memorypos + 1));
   }
   if (band < BAND_GAP && radio.rds.hasTP && radio.rds.hasTA != lastTA) {
     lastTA = radio.rds.hasTA;
-    speak(lastTA ? "Traffic announcement" : "Traffic announcement ended");
+    speak(lastTA ? speechTr("Traffic announcement") : speechTr("Traffic announcement ended"));
   } else if (!radio.rds.hasTP) lastTA = radio.rds.hasTA;
   if (band > BAND_GAP && (bool)WAM != lastCo) {                // AM co-channel detector
     lastCo = WAM;
-    if (lastCo && millis() - coAt > 30000) { coAt = millis(); speak("Co-channel interference"); }
+    if (lastCo && millis() - coAt > 30000) { coAt = millis(); speak(speechTr("Co-channel interference")); }
   }
   if (tunemode == TUNE_MI_BAND && SWMIBandstring != lastMIBand) {
     lastMIBand = SWMIBandstring;
-    String b = SWMIBandstring; b.replace(" m", " metres");
-    if (b.length()) speak(b + " band");
+    String b = SWMIBandstring; b.replace(" m", speechTr(" metres"));
+    if (b.length()) speak(b + speechTr(" band"));
   }
-  // squelch knob: said when it has stopped moving
-  if (usesquelch && abs(Squelch - lastSquelch) > 15) { lastSquelch = Squelch; squelchAt = millis(); }
+  // Use the first measured squelch value as the baseline.
+  if (!squelchSpeechReady) {
+    lastSquelch = Squelch;
+    squelchSpeechReady = squelchSampled;
+  } else if (usesquelch && abs(Squelch - lastSquelch) > 15) {
+    lastSquelch = Squelch;
+    squelchAt = millis();
+  }
   if (squelchAt && millis() - squelchAt > 700) {
     squelchAt = 0;
-    speak(Squelch <= -100 ? String("Squelch off") : Squelch >= 920 ? String("Squelch stereo") : "Squelch " + String(SquelchShow));
+    speak(Squelch <= -100 ? String(speechTr("Squelch off")) : Squelch >= 920 ? String(speechTr("Squelch stereo")) : speechTr("Squelch ") + String(SquelchShow));
   }
   // battery: once at 20 % and at 10 %
   if (batterydetect && millis() - batAt > 30000) {
@@ -1351,7 +1370,7 @@ static void speechWatchEvents() {
     float v = analogReadMilliVolts(BATTERY_PIN) * 0.002;
     int pct = constrain((v - BATTERY_LOW_VALUE) / (BATTERY_FULL_VALUE - BATTERY_LOW_VALUE), 0.0, 1.0) * 100;
     int stepNow = pct <= 10 ? 10 : pct <= 20 ? 20 : 100;
-    if (stepNow < lastBatStep) speak("Battery " + String(pct) + " percent");
+    if (stepNow < lastBatStep) speak(speechTr("Battery ") + String(pct) + speechTr(" percent"));
     if (pct > 30) stepNow = 100;
     lastBatStep = stepNow;
   }
@@ -1360,7 +1379,7 @@ static void speechWatchEvents() {
     uint32_t end = tottimer + (uint32_t)tot * 60000UL;
     if (millis() + 60000UL >= end && totWarnedFor != tottimer) {
       totWarnedFor = tottimer;
-      speak("Switching off in one minute. Press any button to stay on.");
+      speak(speechTr("Switching off in one minute. Press any button to stay on."));
     }
   }
 }
@@ -1370,7 +1389,7 @@ static void speechWatchEvents() {
 static void speechRecallMemory(byte n) {
   byte old = memorypos;
   memorypos = n - 1;
-  if (IsStationEmpty()) { memorypos = old; speak("Memory " + String(n) + ", empty"); return; }
+  if (IsStationEmpty()) { memorypos = old; speak(speechTr("Memory ") + String(n) + speechTr(", empty")); return; }
   if (tunemode != TUNE_MEM) { tunemode = TUNE_MEM; ShowTuneMode(); }
   DoMemoryPosTune();                          // the frequency watcher says "Memory n, ..."
 }
@@ -1383,41 +1402,45 @@ static void speechSleepTimerStep() {
   sleepMinutes = steps[(i + 1) % 5];
   sleepSetAt = millis();
   sleepAt = sleepMinutes ? millis() + sleepMinutes * 60000UL : 0;
-  speak(sleepMinutes ? "Sleep timer " + String(sleepMinutes) + " minutes" : String("Sleep timer off"));
+  speak(sleepMinutes ? speechTr("Sleep timer ") + String(sleepMinutes) + speechTr(" minutes") : String(speechTr("Sleep timer off")));
 }
 static void speechSleepTimerService() {
   static bool warned = false;
   if (!sleepAt) { warned = false; return; }
-  if (!warned && millis() + 60000UL >= sleepAt) { warned = true; speak("Sleep timer, switching off in one minute"); }
-  if ((int32_t)(millis() - sleepAt) >= 0) { sleepAt = 0; speechSayNow("Switching off"); deepSleep(); }
+  if (!warned && millis() + 60000UL >= sleepAt) { warned = true; speak(speechTr("Sleep timer, switching off in one minute")); }
+  if ((int32_t)(millis() - sleepAt) >= 0) { sleepAt = 0; speechSayNow(speechTr("Switching off")); deepSleep(); }
 }
 
 // Screen reader settings kept in the freed EEPROM bytes: verbosity (2310), signal after tuning (2311),
-// hourly time (2312); 0xA5 = on (brief for verbosity).
+// hourly time (2312), usage hints (2318); 0xA5 = on (brief for verbosity).
 void speechExtraLoad() {
   speechBrief = EEPROM.readByte(2310) == 0xA5;
+  speechHints = EEPROM.readByte(2318) == 0xA5;
+  speechReadDigits = EEPROM.readByte(EE_SPEECH_DIGITS) != SPEECH_DIGITS_OFF;
   speechSignalAfterTune = EEPROM.readByte(2311) == 0xA5;
   speechHourly = EEPROM.readByte(2312) == 0xA5;
   speechAutoRT = EEPROM.readByte(2313) == 0xA5;
   byte d = EEPROM.readByte(2314);
-  speechTuneDelayIdx = d <= 2 ? d : 1;
+  speechTuneDelayIdx = d >= 0x80 && d <= 0x83 ? d - 0x80 : 3;
 }
 void speechExtraSave() {
   EEPROM.writeByte(2310, speechBrief ? 0xA5 : 0);
+  EEPROM.writeByte(2318, speechHints ? 0xA5 : 0);
+  EEPROM.writeByte(EE_SPEECH_DIGITS, speechReadDigits ? 0 : SPEECH_DIGITS_OFF);
   EEPROM.writeByte(2311, speechSignalAfterTune ? 0xA5 : 0);
   EEPROM.writeByte(2312, speechHourly ? 0xA5 : 0);
   EEPROM.writeByte(2313, speechAutoRT ? 0xA5 : 0);
-  EEPROM.writeByte(2314, speechTuneDelayIdx);
+  EEPROM.writeByte(2314, 0x80 + speechTuneDelayIdx);
   EEPROM.commit();
 }
 static String speechSignalWord() {
   int dbuv = SStatus / 10;                    // dBuV, as the level reads
-  if (band < BAND_GAP) return dbuv < 10 ? "no signal" : dbuv < 25 ? "weak" : dbuv < 45 ? "medium" : "strong";
-  return dbuv < 15 ? "no signal" : dbuv < 30 ? "weak" : dbuv < 50 ? "medium" : "strong";
+  if (band < BAND_GAP) return dbuv < 10 ? speechTr("no signal") : dbuv < 25 ? speechTr("weak") : dbuv < 45 ? speechTr("medium") : speechTr("strong");
+  return dbuv < 15 ? speechTr("no signal") : dbuv < 30 ? speechTr("weak") : dbuv < 50 ? speechTr("medium") : speechTr("strong");
 }
 static void speechAfterTuneService() {        // "strong / weak ..." a second after the frequency was said
   static uint32_t lastTuned = 0;
-  if (!speechSignalAfterTune || !speechTunedAt || speechTunedAt == lastTuned) return;
+  if (speechTuneDelayIdx == 3 || scandxmode || !speechSignalAfterTune || !speechTunedAt || speechTunedAt == lastTuned) return;
   if (millis() - speechTunedAt < 1300 || speechBusy()) return;
   lastTuned = speechTunedAt;
   if (!menu && !BWtune && !seek) speak(speechSignalWord());
@@ -1428,7 +1451,7 @@ static void speechHourlyService() {
   String t = rds_clock; t.trim();
   if (t.length() < 5 || t[2] != ':') return;
   int h = t.substring(0, 2).toInt(), m = t.substring(3, 5).toInt();
-  if (m == 0 && h != lastHour && !menu && !speechBusy()) { lastHour = h; speak("It is " + t.substring(0, 5)); }
+  if (m == 0 && h != lastHour && !menu && !speechBusy()) { lastHour = h; speak(speechTr("It is ") + t.substring(0, 5)); }
   if (m != 0) lastHour = -1;
 }
 
@@ -1448,8 +1471,8 @@ static void speechWifiService() {
   int now = wifi ? (WiFi.status() == WL_CONNECTED ? 2 : 1) : 0;
   if (last == -1) { last = now; return; }
   if (now == last) return;
-  if (now == 2) speak("Wi-Fi connected, " + WiFi.localIP().toString());
-  else if (last == 2) speak("Wi-Fi disconnected");
+  if (now == 2) speak(speechTr("Wi-Fi connected, ") + WiFi.localIP().toString());
+  else if (last == 2) speak(speechTr("Wi-Fi disconnected"));
   last = now;
 }
 
@@ -1457,13 +1480,13 @@ static void speechWifiService() {
 static String speechStateText() {
   String t = String(band == BAND_FM || band == BAND_OIRT || band > BAND_GAP ? speechBandName(band) : "") + ", " + speechFrequencyText();
   static const char *const modes[] = {"manual", "auto", "memory", "broadcast band"};
-  if (tunemode < 4) t += ", " + String(modes[tunemode]) + (tunemode == TUNE_MEM ? " " + String(memorypos + 1) : "");
+  if (tunemode < 4) t += ", " + String(speechTr(modes[tunemode])) + (tunemode == TUNE_MEM ? " " + String(memorypos + 1) : "");
   if (band < BAND_GAP) {
     String ps = radio.rds.stationName; ps.trim();
     if (ps.length()) t += ", " + ps;
     t += Stereostatus ? ", stereo" : ", mono";
   } else if (ssbMode) t += ssbMode == 1 ? ", L S B" : ", U S B";
-  t += ", signal " + speechSignalText();
+  t += speechTr(", signal ") + speechSignalText();
   return t;
 }
 static void speechWhereAmI() { speak(speechStateText()); }
@@ -1478,18 +1501,18 @@ static void speechListStep(int dir) {
   byte eonIdx[20];
   for (byte i = 0; i < 20; i++) if (radio.eon[i].picode[0]) eonIdx[nEON++] = i;
   int total = nAF + nEON;
-  if (!total) { speak("No alternative frequencies or other networks yet"); return; }
+  if (!total) { speak(speechTr("No alternative frequencies or other networks yet")); return; }
   idx = (idx + dir + total) % total;
   if (idx < 0) idx += total;
   if (idx < nAF) {
     uint16_t f = radio.af[idx].frequency;
-    speak("Alternative frequency " + String(idx + 1) + " of " + String(nAF) + ", " + String(f / 100) + "." + String(f % 100 / 10) + " megahertz");
+    speak(speechTr("Alternative frequency ") + String(idx + 1) + speechTr(" of ") + String(nAF) + ", " + String(f / 100) + "." + String(f % 100 / 10) + speechTr(" megahertz"));
   } else {
     const eon_ &e = radio.eon[eonIdx[idx - nAF]];
     String ps = e.ps; ps.trim();
-    String t = "Network " + String(idx - nAF + 1) + " of " + String(nEON) + ", " + (ps.length() ? ps + ", " : String("")) + "P I " + speechSpell(e.picode);
+    String t = speechTr("Network ") + String(idx - nAF + 1) + speechTr(" of ") + String(nEON) + ", " + (ps.length() ? ps + ", " : String("")) + "P I " + speechSpell(e.picode);
     if (e.mappedfreq) t += ", " + String(e.mappedfreq / 100) + "." + String(e.mappedfreq % 100 / 10);
-    if (e.ta) t += ", traffic";
+    if (e.ta) t += speechTr(", traffic");
     speak(t);
   }
 }
@@ -1502,10 +1525,10 @@ static void speechWatchView() {
   byte view = afscreen ? 2 : advancedRDS ? 1 : rdsstatscreen ? 3 : 0;
   if (last == 255) { last = view; return; }
   if (view == last) return;
-  if (view == 1) speak("Advanced R D S. D X reads the details.");
-  else if (view == 2) speak("Alternative frequencies and other networks. Turn the knob to go through them.");
-  else if (view == 3) speak("R D S statistics. Turn the knob or press D X to read.");
-  else speak("Main screen, " + speechStateText());
+  if (view == 1) speak(speechTr("Advanced R D S. D X reads the details."));
+  else if (view == 2) speak(speechTr("Alternative frequencies and other networks. Turn the knob to go through them."));
+  else if (view == 3) speak(speechTr("R D S statistics. Turn the knob or press D X to read."));
+  else speak(speechTr("Main screen, ") + speechStateText());
   last = view;
 }
 
@@ -1520,22 +1543,22 @@ static String speechSignalText() {
   int v = SStatus;                     // as on the display: dBuV, dBf or dBm
   if (unit == 1) v = ((SStatus * 100) + 10875) / 100;
   if (unit == 2) v = round((float(SStatus) / 10.0 - 10.0 * log10(75) - 90.0) * 10.0);
-  String s = (v < 0 ? "minus " : "") + String(abs(v) / 10) + "." + String(abs(v) % 10) +
-             (unit == 1 ? " dB femtowatt" : unit == 2 ? " dBm" : " dB microvolt");
+  String s = (v < 0 ? speechTr("minus ") : "") + String(abs(v) / 10) + "." + String(abs(v) % 10) +
+             (unit == 1 ? speechTr(" dB femtowatt") : unit == 2 ? speechTr(" dBm") : speechTr(" dB microvolt"));
   if (band < BAND_GAP && CN > 0) s += ", C N " + String(CN) + " dB";
   return s;
 }
 static String speechBatteryText() {
   float v = analogReadMilliVolts(BATTERY_PIN) * 0.002;
   int pct = constrain((v - BATTERY_LOW_VALUE) / (BATTERY_FULL_VALUE - BATTERY_LOW_VALUE), 0.0, 1.0) * 100;
-  return String(pct / 5 * 5) + " percent, " + String(v, 1) + " volt";
+  return String(pct / 5 * 5) + speechTr(" percent, ") + String(v, 1) + speechTr(" volt");
 }
 static String speechAFText() {
   String s; int n = 0;
   for (byte i = 0; i < 50 && radio.af[i].frequency; i++, n++) {
     if (n < 12) s += (s.length() ? ", " : "") + String(radio.af[i].frequency / 100) + "." + String(radio.af[i].frequency % 100 / 10);
   }
-  return n ? String(n) + " frequencies: " + s : "none";
+  return n ? String(n) + speechTr(" frequencies: ") + s : speechTr("none");
 }
 static String speechEONText() {
   String s; int n = 0;
@@ -1548,7 +1571,7 @@ static String speechEONText() {
       if (radio.eon[i].mappedfreq) s += " " + String(radio.eon[i].mappedfreq / 100) + "." + String(radio.eon[i].mappedfreq % 100 / 10);
     }
   }
-  return n ? String(n) + " networks: " + s : "none";
+  return n ? String(n) + speechTr(" networks: ") + s : speechTr("none");
 }
 static String speechOr(String v, const char *empty) { v.trim(); return v.length() ? v : String(empty); }
 
@@ -1557,84 +1580,84 @@ static String speechOr(String v, const char *empty) { v.trim(); return v.length(
 static String speechClockText() {
   showCT();
   String t = rds_clock; t.trim();
-  if (!t.length()) return "not set";
+  if (!t.length()) return speechTr("not set");
   String d = rds_date; d.trim();                  // DD-MM-YY
   if (d.length() >= 8 && d[2] == '-' && d[5] == '-') {
     static const char *const months[] = {"January", "February", "March", "April", "May", "June", "July", "August",
                                          "September", "October", "November", "December"};
     int day = d.substring(0, 2).toInt(), mon = d.substring(3, 5).toInt(), yr = d.substring(6, 8).toInt();
-    if (mon >= 1 && mon <= 12 && day >= 1) t += ", " + String(day) + " " + months[mon - 1] + " " + String(2000 + yr);
+    if (mon >= 1 && mon <= 12 && day >= 1) t += ", " + String(day) + " " + speechTr(months[mon - 1]) + " " + String(2000 + yr);
   }
   return t;
 }
 
 static String speechModeText() {
   static const char *const modes[] = {"Manual", "Auto", "Memory", "Broadcast band"};
-  String t = tunemode < 4 ? modes[tunemode] : "";
-  if (tunemode == TUNE_MEM) t += " " + String(memorypos + 1) + (memorystore ? ", storing" : "");
+  String t = tunemode < 4 ? speechTr(modes[tunemode]) : "";
+  if (tunemode == TUNE_MEM) t += " " + String(memorypos + 1) + (memorystore ? speechTr(", storing") : "");
   return t + ", " + speechStepText();
 }
 static String speechFiltersText() {
-  if (band > BAND_GAP) return String(BW) + " kilohertz" + (ssbMode == 1 ? ", L S B" : ssbMode == 2 ? ", U S B" : "") + (amWide ? ", wide audio" : "");
-  return String(BWset == 0 ? "auto bandwidth" : "fixed bandwidth") + ", i M S " + (!iMSset ? "on" : "off") + ", E Q " + (!EQset ? "on" : "off");
+  if (band > BAND_GAP) return String(BW) + speechTr(" kilohertz") + (ssbMode == 1 ? ", L S B" : ssbMode == 2 ? ", U S B" : "") + (amWide ? speechTr(", wide audio") : "");
+  return String(BWset == 0 ? speechTr("auto bandwidth") : speechTr("fixed bandwidth")) + ", i M S " + (!iMSset ? speechTr("on") : speechTr("off")) + ", E Q " + (!EQset ? speechTr("on") : speechTr("off"));
 }
 static String speechRdsQualityText() {
-  if (!radio.rds.hasRDS) return "no R D S";
+  if (!radio.rds.hasRDS) return speechTr("no R D S");
   int bad = radio.rds.rdsAerror + radio.rds.rdsBerror + radio.rds.rdsCerror + radio.rds.rdsDerror;
-  if (!bad) return "all blocks good";
-  String t = "errors in block";
+  if (!bad) return speechTr("all blocks good");
+  String t = speechTr("errors in block");
   if (radio.rds.rdsAerror) t += " A"; if (radio.rds.rdsBerror) t += " B"; if (radio.rds.rdsCerror) t += " C"; if (radio.rds.rdsDerror) t += " D";
   return t;
 }
 static String speechRTPlusText() {
-  if (!radio.rds.hasRDSplus) return "none";
+  if (!radio.rds.hasRDSplus) return speechTr("none");
   String t;
   if (radio.rds.rdsplusTag1 != 169) t += String(textUI(radio.rds.rdsplusTag1)) + ": " + radio.rds.RTContent1;
   if (radio.rds.rdsplusTag2 != 169) t += (t.length() ? ". " : "") + String(textUI(radio.rds.rdsplusTag2)) + ": " + radio.rds.RTContent2;
-  return speechOr(t, "none");
+  return speechOr(t, speechTr("none"));
 }
 
 struct SpeechItem { const char *name; String (*value)(); bool rdsOnly; };
 static const SpeechItem speechMainItems[] = {
   {"Frequency", []() -> String {
     return String(speechBandName(band)) + ", " + speechFrequencyText(); }, false},
-  {"Station", []() -> String { return speechOr(radio.rds.stationName, "no name"); }, true},
-  {"Radio text", []() -> String { String t = radio.rds.stationText + " " + radio.rds.stationText32; return speechOr(t, "none"); }, true},
+  {"Station", []() -> String { return speechOr(radio.rds.stationName, speechTr("no name")); }, true},
+  {"Radio text", []() -> String { String t = radio.rds.stationText + " " + radio.rds.stationText32; return speechOr(t, speechTr("none")); }, true},
   {"Signal", []() -> String { return speechSignalText(); }, false},
-  {"Stereo", []() -> String { return String(!StereoToggle ? "mono forced" : Stereostatus ? "stereo" : "mono"); }, true},
-  {"Program type", []() -> String { return speechOr(String(radio.rds.stationType), "none"); }, true},
-  {"P I", []() -> String { return radio.rds.picode[0] ? speechSpell(radio.rds.picode) : String("none"); }, true},
-  {"Traffic", []() -> String { return String(radio.rds.hasTP ? "T P" : "no T P") + (radio.rds.hasTA ? ", announcement" : ""); }, true},
-  {"Bandwidth", []() -> String { return String(BW) + " kilohertz" + (ssbMode == 1 ? ", L S B" : ssbMode == 2 ? ", U S B" : BWset == 0 ? ", auto" : ""); }, false},
-  {"Squelch", []() -> String { return usesquelch ? String(SquelchShow) : String("off"); }, false},
+  {"Stereo", []() -> String { return String(!StereoToggle ? speechTr("mono forced") : Stereostatus ? "stereo" : "mono"); }, true},
+  {"Program type", []() -> String { return speechOr(String(radio.rds.region == 0 && radio.rds.stationTypeCode < 32 ? textUI(228 + radio.rds.stationTypeCode) : radio.rds.stationType), speechTr("none")); }, true},
+  {"P I", []() -> String { return radio.rds.picode[0] ? speechSpell(radio.rds.picode) : String(speechTr("none")); }, true},
+  {"Traffic", []() -> String { return String(radio.rds.hasTP ? "T P" : speechTr("no T P")) + (radio.rds.hasTA ? speechTr(", announcement") : ""); }, true},
+  {"Bandwidth", []() -> String { return String(BW) + speechTr(" kilohertz") + (ssbMode == 1 ? ", L S B" : ssbMode == 2 ? ", U S B" : BWset == 0 ? speechTr(", auto") : ""); }, false},
+  {"Squelch", []() -> String { return usesquelch ? String(SquelchShow) : String(speechTr("off")); }, false},
   {"Clock", []() -> String { return speechClockText(); }, false},
   {"Battery", []() -> String { return speechBatteryText(); }, false},
   {"Mode", []() -> String { return speechModeText(); }, false},
-  {"Country", []() -> String { return speechOr(radio.rds.ECCtext, "unknown"); }, true},
-  {"Modulation", []() -> String { return String(MStatus) + " percent"; }, true},
-  {"Multipath and noise", []() -> String { return band < BAND_GAP ? "multipath " + String(constrain(map(MP, 0, 1000, 0, 99), 0, 99)) + ", noise " + String(constrain(map(US, 0, 1000, 0, 99), 0, 99)) : String("not on A M"); }, false},
-  {"Offset", []() -> String { return String(OStatus < 0 ? "minus " : "") + String(abs(OStatus) / 10) + "." + String(abs(OStatus) % 10) + " kilohertz"; }, false},
+  {"Country", []() -> String { return speechOr(radio.rds.ECCtext, speechTr("unknown")); }, true},
+  {"Modulation", []() -> String { return String(MStatus) + speechTr(" percent"); }, true},
+  {"Multipath and noise", []() -> String { return band < BAND_GAP ? speechTr("multipath ") + String(constrain(map(MP, 0, 1000, 0, 99), 0, 99)) + speechTr(", noise ") + String(constrain(map(US, 0, 1000, 0, 99), 0, 99)) : String(speechTr("not on A M")); }, false},
+  {"Offset", []() -> String { return String(OStatus < 0 ? speechTr("minus ") : "") + String(abs(OStatus) / 10) + "." + String(abs(OStatus) % 10) + speechTr(" kilohertz"); }, false},
   {"Filters", []() -> String { return speechFiltersText(); }, false},
   {"R D S quality", []() -> String { return speechRdsQualityText(); }, true},
 };
 static const SpeechItem speechAdvancedItems[] = {
-  {"Station", []() -> String { return speechOr(radio.rds.stationName, "no name"); }, true},
-  {"Long name", []() -> String { return speechOr(radio.rds.stationNameLong, "none"); }, true},
-  {"Program type name", []() -> String { return speechOr(radio.rds.PTYN, "none"); }, true},
-  {"Radio text", []() -> String { String t = radio.rds.stationText + " " + radio.rds.stationText32; return speechOr(t, "none"); }, true},
+  {"Station", []() -> String { return speechOr(radio.rds.stationName, speechTr("no name")); }, true},
+  {"Long name", []() -> String { return speechOr(radio.rds.stationNameLong, speechTr("none")); }, true},
+  {"Program type name", []() -> String { return speechOr(radio.rds.PTYN, speechTr("none")); }, true},
+  {"Radio text", []() -> String { String t = radio.rds.stationText + " " + radio.rds.stationText32; return speechOr(t, speechTr("none")); }, true},
   {"Radio text plus", []() -> String { return speechRTPlusText(); }, true},
-  {"P I", []() -> String { return radio.rds.picode[0] ? speechSpell(radio.rds.picode) : String("none"); }, true},
-  {"Program type", []() -> String { return speechOr(String(radio.rds.stationType), "none"); }, true},
-  {"Decoder flags", []() -> String { return String(radio.rds.hasStereo ? "stereo" : "mono") + (radio.rds.hasArtificialhead ? ", artificial head" : "") + (radio.rds.hasCompressed ? ", compressed" : "") + (radio.rds.hasDynamicPTY ? ", dynamic program type" : ""); }, true},
-  {"T M C", []() -> String { return radio.rds.hasTMC ? String("present") : String("none"); }, true},
-  {"D A B alternative", []() -> String { return radio.rds.hasDABAF ? "ensemble " + speechSpell(radio.rds.dabafeid) + ", channel " + speechSpell(radio.rds.dabafchannel) : String("none"); }, true},
+  {"P I", []() -> String { return radio.rds.picode[0] ? speechSpell(radio.rds.picode) : String(speechTr("none")); }, true},
+  {"Program type", []() -> String { return speechOr(String(radio.rds.region == 0 && radio.rds.stationTypeCode < 32 ? textUI(228 + radio.rds.stationTypeCode) : radio.rds.stationType), speechTr("none")); }, true},
+  {"Decoder flags", []() -> String { return String(radio.rds.hasStereo ? "stereo" : "mono") + (radio.rds.hasArtificialhead ? speechTr(", artificial head") : "") + (radio.rds.hasCompressed ? speechTr(", compressed") : "") + (radio.rds.hasDynamicPTY ? speechTr(", dynamic program type") : ""); }, true},
+  {"T M C", []() -> String { return radio.rds.hasTMC ? String(speechTr("present")) : String(speechTr("none")); }, true},
+  {"D A B alternative", []() -> String { return radio.rds.hasDABAF ? speechTr("ensemble ") + speechSpell(radio.rds.dabafeid) + speechTr(", channel ") + speechSpell(radio.rds.dabafchannel) : String(speechTr("none")); }, true},
   {"R D S quality", []() -> String { return speechRdsQualityText(); }, true},
-  {"Enhanced radio text", []() -> String { return speechOr(radio.rds.enhancedRTtext, "none"); }, true},
-  {"Country", []() -> String { return speechOr(radio.rds.ECCtext, "unknown"); }, true},
-  {"Language", []() -> String { return speechOr(radio.rds.LICtext, "unknown"); }, true},
-  {"Program item", []() -> String { return radio.rds.hasPIN ? "day " + String(radio.rds.pinDay) + ", " + String(radio.rds.pinHour) + ":" + String(radio.rds.pinMin + 100).substring(1) : String("none"); }, true},
-  {"Music or speech", []() -> String { return String(radio.rds.MS == 1 ? "music" : radio.rds.MS == 2 ? "speech" : "unknown"); }, true},
-  {"Traffic", []() -> String { return String(radio.rds.hasTP ? "T P" : "no T P") + (radio.rds.hasTA ? ", announcement" : ""); }, true},
+  {"Enhanced radio text", []() -> String { return speechOr(radio.rds.enhancedRTtext, speechTr("none")); }, true},
+  {"Country", []() -> String { return speechOr(radio.rds.ECCtext, speechTr("unknown")); }, true},
+  {"Language", []() -> String { return speechOr(radio.rds.LICtext, speechTr("unknown")); }, true},
+  {"Program item", []() -> String { return radio.rds.hasPIN ? speechTr("day ") + String(radio.rds.pinDay) + ", " + String(radio.rds.pinHour) + ":" + String(radio.rds.pinMin + 100).substring(1) : String(speechTr("none")); }, true},
+  {"Music or speech", []() -> String { return String(radio.rds.MS == 1 ? speechTr("music") : radio.rds.MS == 2 ? speechTr("speech") : speechTr("unknown")); }, true},
+  {"Traffic", []() -> String { return String(radio.rds.hasTP ? "T P" : speechTr("no T P")) + (radio.rds.hasTA ? speechTr(", announcement") : ""); }, true},
   {"Alternative frequencies", []() -> String { return speechAFText(); }, true},
   {"Other networks", []() -> String { return speechEONText(); }, true},
   {"Signal", []() -> String { return speechSignalText(); }, false},
@@ -1642,15 +1665,15 @@ static const SpeechItem speechAdvancedItems[] = {
 static const SpeechItem speechAFItems[] = {
   {"Alternative frequencies", []() -> String { return speechAFText(); }, true},
   {"Other networks", []() -> String { return speechEONText(); }, true},
-  {"Station", []() -> String { return speechOr(radio.rds.stationName, "no name"); }, true},
+  {"Station", []() -> String { return speechOr(radio.rds.stationName, speechTr("no name")); }, true},
   {"Signal", []() -> String { return speechSignalText(); }, false},
 };
 
 static const SpeechItem speechStatsItems[] = {
   {"R D S quality", []() -> String { return speechRdsQualityText(); }, true},
-  {"Station", []() -> String { return speechOr(radio.rds.stationName, "no name"); }, true},
-  {"P I", []() -> String { return radio.rds.picode[0] ? speechSpell(radio.rds.picode) : String("none"); }, true},
-  {"Program type", []() -> String { return speechOr(String(radio.rds.stationType), "none"); }, true},
+  {"Station", []() -> String { return speechOr(radio.rds.stationName, speechTr("no name")); }, true},
+  {"P I", []() -> String { return radio.rds.picode[0] ? speechSpell(radio.rds.picode) : String(speechTr("none")); }, true},
+  {"Program type", []() -> String { return speechOr(String(radio.rds.region == 0 && radio.rds.stationTypeCode < 32 ? textUI(228 + radio.rds.stationTypeCode) : radio.rds.stationType), speechTr("none")); }, true},
   {"Signal", []() -> String { return speechSignalText(); }, false},
 };
 
@@ -1677,11 +1700,12 @@ static void speechReaderStep(int dir) {
   }
   speechFocusValue = items[speechFocus].value();
   speechFocusSaidAt = millis();
-  speak(String(items[speechFocus].name) + ", " + speechFocusValue);
+  speak(String(speechTr(items[speechFocus].name)) + ", " + speechFocusValue);
 }
 
 // The item in focus is read again when it changes (and has stayed changed for a second).
 static void speechReaderLive() {
+  if (speechTuneDelayIdx == 3 || scandxmode) return;
   static uint32_t checkedAt = 0, changedAt = 0;
   static String candidate;
   if (speechFocus < 0 || millis() - checkedAt < 300) return;
@@ -2104,10 +2128,10 @@ void loop() {
         rotary = 0;
         WakeToSleep(REVERSE);
       } else {
-        if (BWtune) doBWtuneUp(); else if (freqBandPicker) FreqPickerMove(true); else if (freqkeypadtune) FreqInputMove(true); else KeyUp();
+        if (BWtune) BWSelectorMove(true); else if (freqBandPicker) FreqPickerMove(true); else if (freqkeypadtune) FreqInputMove(true); else KeyUp();
       }
     } else {
-      if (BWtune) doBWtuneUp(); else if (freqBandPicker) FreqPickerMove(true); else if (freqkeypadtune) FreqInputMove(true); else KeyUp();
+      if (BWtune) BWSelectorMove(true); else if (freqBandPicker) FreqPickerMove(true); else if (freqkeypadtune) FreqInputMove(true); else KeyUp();
       if (rotaryaccelerate && rotarycounter > 2 && !BWtune && !freqkeypadtune && !freqBandPicker && !menu) {
         for (int i = 0; i < rotarycounteraccelerator; i++) KeyUp();
         rotarycounter = 0;
@@ -2126,10 +2150,10 @@ void loop() {
         rotary = 0;
         WakeToSleep(REVERSE);
       } else {
-        if (BWtune) doBWtuneDown(); else if (freqBandPicker) FreqPickerMove(false); else if (freqkeypadtune) FreqInputMove(false); else KeyDown();
+        if (BWtune) BWSelectorMove(false); else if (freqBandPicker) FreqPickerMove(false); else if (freqkeypadtune) FreqInputMove(false); else KeyDown();
       }
     } else {
-      if (BWtune) doBWtuneDown(); else if (freqBandPicker) FreqPickerMove(false); else if (freqkeypadtune) FreqInputMove(false); else KeyDown();
+      if (BWtune) BWSelectorMove(false); else if (freqBandPicker) FreqPickerMove(false); else if (freqkeypadtune) FreqInputMove(false); else KeyDown();
       if (rotaryaccelerate && rotarycounter > 2 && !BWtune && !freqkeypadtune && !freqBandPicker && !menu) {
         for (int i = 0; i < rotarycounteraccelerator; i++) KeyDown();
         rotarycounter = 0;
@@ -2229,15 +2253,16 @@ void loop() {
     keypadpolltimer = millis();
     int num;
     num = GetNum();
-    if (num != -1)
+    if (num == DXKeyReader::BACKSPACE) NumpadBackspace();
+    else if (num != -1)
     {
       if (screensavertriggered) WakeToSleep(REVERSE);
-      const bool readerFree = speechEnabled() && !BWtune && !freqkeypadtune && !freqBandPicker && !menu && !scandxmode;
+      const bool readerFree = DXReaderActive();
       if (readerFree && num >= 201 && num <= 209) {
         speechRecallMemory(num - 200);       // long 1-9: memory 1-9
       } else if (readerFree && num == 200) {
         speechSleepTimerStep();              // long 0: sleep timer 15 / 30 / 60 / 90 / off
-      } else if (num == 213) {
+      } else if (readerFree && num == 213) {
         speechRepeat();                      // long Enter: the last phrase again
       } else if (num >= 200) {
         // other long presses: nothing
@@ -4551,6 +4576,7 @@ void doSquelch() {
   if (unit == 1) SquelchShow = ((Squelch * 100) + 10875) / 1000;
   if (unit == 2) SquelchShow = round((float(Squelch) / 10.0 - 10.0 * log10(75) - 90.0) * 10.0) / 10;
   if (Squelch > 920) Squelch = 920;
+  squelchSampled = true;
 
   if (autosquelch) {
     if (band < BAND_GAP) {
@@ -4872,10 +4898,10 @@ void BWSelectorOpen() {
   {
     if (band > BAND_GAP) {                // AM bands: the width and the mode
       byte w = BWset >= 1 && BWset <= 4 ? BWset : 1;
-      speechCaptureAdd(String(BWButtonLabelsAM[w - 1]) + ", " + (ssbMode == 1 ? "LSB" : ssbMode == 2 ? "USB" : "AM") + (amWide ? ", wide" : ""));
+      speechCaptureAdd(String(BWButtonLabelsAM[w - 1]) + ", " + (ssbMode == 1 ? "LSB" : ssbMode == 2 ? "USB" : "AM") + (amWide ? speechTr(", wide") : ""));
     } else {
       const char *cur = BWsettemp == 20 ? "OK" : BWButtonLabelsFM[BWsettemp - 1];
-      speechCaptureAdd(String(cur) + ", on");
+      speechCaptureAdd(String(cur) + speechTr(", on"));
     }
   }
 }
@@ -4961,7 +4987,7 @@ static void BWSelectorApplyiMSEQ() {
 void BWSelectorToggle(bool ims) {
   if (ims) iMSset = !iMSset; else EQset = !EQset;
   BWSelectorApplyiMSEQ();
-  cueOnOff(ims ? iMSset : EQset);
+  cueOnOff(ims ? !iMSset : !EQset);
 }
 
 void BWSelectorClose(bool save) {
@@ -5022,6 +5048,11 @@ void doBWtuneUp() {
   drawBWButton(old, false);
   drawBWButton(BWsettemp, true);
   cuePosition(BWsettemp == 20 ? (band < BAND_GAP ? 19 : AM_BW_BUTTONS) : BWsettemp - 1, band < BAND_GAP ? 20 : AM_BW_BUTTONS + 1);
+}
+
+void BWSelectorMove(bool dir) {
+  const bool forward = hardwaremodel == BASE_ILI9341 ? dir : !dir;
+  if (forward) doBWtuneUp(); else doBWtuneDown();
 }
 
 void doTuneMode() {
@@ -5226,7 +5257,7 @@ void CheckBatteryWarning() {
   tftPrint(ACENTER, textUI(329), 160, 140, ActiveColor, ActiveColorSmooth, 16);
 
   radio.tone(200, -5, 2000);
-  speak("Battery almost empty");
+  speak(speechTr("Battery almost empty"));
 }
 
 void DataPrint(String string) {
@@ -5614,6 +5645,7 @@ void MuteScreen(bool setting) {
 
 void DefaultSettings() {
   EEPROM.writeByte(EE_BYTE_FREQ_KEYPAD, 1);
+  EEPROM.writeByte(EE_BYTE_KEYPAD_CURRENT_BAND, 0);
   EEPROM.writeByte(EE_BYTE_ARS_DISPLAY, 0);
   for (byte i = 0; i < 30; i++) {  // empty halls of fame
     EEPROM.writeByte(EE_SNAKE_SCORES + i, 0xFF);
@@ -5903,7 +5935,7 @@ void UpdateFonts(byte mode) {
 }
 
 void cancelDXScan() {
-  speak("D X scan stopped");
+  speak(speechTr("D X scan stopped"));
   tunemode = scanmodeold;
   memorypos = memoryposold;
   scandxmode = false;
@@ -5928,6 +5960,7 @@ void cancelDXScan() {
 void endMenu() {
   CancelSetupMenu();
   EEPROM.writeByte(EE_BYTE_FREQ_KEYPAD, freqKeypadEnabled);
+  EEPROM.writeByte(EE_BYTE_KEYPAD_CURRENT_BAND, keypadCurrentBand);
   radio.clearRDS(fullsearchrds);
   menu = false;
   menuopen = false;
@@ -6039,7 +6072,7 @@ void endMenu() {
 }
 
 void startFMDXScan() {
-  speak("Starting D X scan");
+  speak(speechTr("Starting D X scan"));
   screensavertimer = millis();
   initdxscan = true;
   scanholdflag = false;
@@ -6336,7 +6369,6 @@ void doBandToggle() {
     radio.clearRDS(fullsearchrds);
     StoreFrequency();
     SelectBand();
-    cuePosition(band < BAND_GAP ? band : band - 1, 6);  // OIRT, FM, LW, MW, SW, AIR
     MorseFrequency(true);
     if (XDRGTKUSB || XDRGTKTCP) {
       if (band == BAND_FM) DataPrint("M0\nT" + String(frequency * 10) + "\n");
@@ -6433,9 +6465,21 @@ byte numval[16] = {
   2, 3, 127, 5, 6, 0, 9, 13, 8, 7, 4, 1, 0, 0, 0, 0
 };
 
+static DXKeyReader dxKeys;
+static bool DirectFrequencyEntryActive() {
+  return freq_in > 0 && tunemode != TUNE_MEM && !memorystore && !scandxmode &&
+         (!screenmute || speechEnabled()) && !screensavertriggered && !batteryWarningActive &&
+         !BWtune && !freqkeypadtune && !freqBandPicker && !menu &&
+         !advancedRDS && !rdsstatscreen && !afscreen;
+}
+static bool DXReaderActive() {
+  return speechEnabled() && freq_in == 0 && !memorystore && !batteryWarningActive &&
+         !BWtune && !freqkeypadtune && !freqBandPicker && !menu && !scandxmode;
+}
+
 int GetNum(void) {
-  // DP-666 keypad on a PCA9555: 12 keys on P0..P11, active low. P2 is skipped (it
-  // opened the menu spontaneously), P12..P15 are not connected and never count.
+  // DP-666 keypad on a PCA9555: 12 active-low keys. DX/P2 has its own
+  // debounced context handler; P12..P15 are not connected and never count.
   const uint16_t usable = 0x0FFB;
   static int heldNum = -1;
   static bool firstRead = true;
@@ -6449,29 +6493,21 @@ int GetNum(void) {
   Wire.requestFrom(0x20, 2);
   if (Wire.available() != 2) {
     while (Wire.available()) Wire.read();
+    dxKeys.cancel();
     return -1;
   }
   uint16_t raw = Wire.read() & 0xFF;
   raw |= (Wire.read() & 0xFF) << 8;
   uint16_t low = (~raw) & usable;         // pressed pins
-#ifdef SPEECH_ENGLISH_ONLY
-  {
-    // Speech build: DX (P2) reads the screen. It was left out because it opened the menu by itself, so it
-    // counts here only after three steady low samples (75 ms).
-    // DX: a short press (75 ms - 0.6 s, given on release) = 127, a long press (0.6 s) = 126 "where am I".
-    static byte dxLow = 0;
-    static bool dxLong = false;
-    if (!(raw & 0x0004)) {
-      if (dxLow < 255) dxLow++;
-      if (dxLow == 24 && !dxLong) { dxLong = true; keypadtimer = millis(); return 126; }
-    } else {
-      byte held = dxLow;
-      bool wasLong = dxLong;
-      dxLow = 0; dxLong = false;
-      if (held >= 3 && held < 24 && !wasLong) { keypadtimer = millis(); return 127; }
-    }
+  DXKeyReader::Context dxContext = DXKeyReader::Context::Disabled;
+  if (!(low & ~stuckMask) && heldNum == -1) {
+    if (DirectFrequencyEntryActive()) dxContext = DXKeyReader::Context::Backspace;
+    else if (DXReaderActive()) dxContext = DXKeyReader::Context::Reader;
   }
-#endif
+  const int dxEvent = dxKeys.poll(raw, dxContext, uint32_t(millis()));
+
+
+  if (dxEvent != DXKeyReader::NONE) { keypadtimer = millis(); return dxEvent; }
 
   if (firstRead) {
     // A pin that is already low at boot is not a key press; ignore it until it releases.
@@ -6626,11 +6662,11 @@ static String speechBandMatchText(byte b, int f) {     // a FindBandMatches resu
   if (b == BAND_FM || b == BAND_OIRT) {
     String dec = String(f % 100 + 100).substring(1);
     if (dec.endsWith("0")) dec.remove(1);
-    return String(speechBandName(b)) + ", " + String(f / 100) + (dec == "0" ? "" : "." + dec) + " megahertz";
+    return String(speechBandName(b)) + ", " + String(f / 100) + (dec == "0" ? "" : "." + dec) + speechTr(" megahertz");
   }
-  return String(speechBandName(b)) + ", " + String(f) + " kilohertz";
+  return String(speechBandName(b)) + ", " + String(f) + speechTr(" kilohertz");
 }
-static String speechDigits(int v) { return v ? speechSpell(String(v).c_str()) : String("empty"); }
+static String speechDigits(int v) { return v ? speechSpell(String(v).c_str()) : String(speechTr("empty")); }
 // Keypad screen: the digits, and what they would tune in the chosen band.
 static String speechFreqInputText() {
   String t = speechDigits(freq_in);
@@ -6638,14 +6674,14 @@ static String speechFreqInputText() {
   byte bands[5]; int freqs[5];
   byte n = FindBandMatches(freq_in, bands, freqs);
   for (byte i = 0; i < n; i++) if (bands[i] == freqInputBand) return t + ", " + speechBandMatchText(bands[i], freqs[i]);
-  return t + ", not valid in " + speechBandName(freqInputBand);
+  return t + speechTr(", not valid in ") + speechBandName(freqInputBand);
 }
 static String speechFreqInputControl(byte focus) {
-  if (focus < 5) return String(speechBandName(freqInputBands[focus])) + (freqInputBands[focus] == freqInputBand ? ", selected" : "");
+  if (focus < 5) return String(speechBandName(freqInputBands[focus])) + (freqInputBands[focus] == freqInputBand ? speechTr(", selected") : "");
   const char *k = freqInputKeys[focus - 5];
-  if (!strcmp(k, "X")) return "Close";
-  if (!strcmp(k, "C")) return "Clear";
-  if (!strcmp(k, "<-")) return "Delete";
+  if (!strcmp(k, "X")) return speechTr("Close");
+  if (!strcmp(k, "C")) return speechTr("Clear");
+  if (!strcmp(k, "<-")) return speechTr("Delete");
   return k;
 }
 
@@ -6656,6 +6692,15 @@ int TuneFreq(int temp) {
   byte matchBands[5];
   int matchFreqs[5];
   byte count = FindBandMatches(temp, matchBands, matchFreqs);
+
+  // Physical keypad: preserve Auto, optionally restrict interpretation to the current band.
+  if (keypadCurrentBand) {
+    byte i = 0;
+    while (i < count && matchBands[i] != band) i++;
+    if (i < count) { matchBands[0] = matchBands[i]; matchFreqs[0] = matchFreqs[i]; count = 1; }
+    else count = 0;
+  }
+
 
   if (count == 0) {
     if (audiofeedback) EdgeBeeper();
@@ -6680,7 +6725,7 @@ int TuneFreq(int temp) {
   freqPickerSel = 0;
   freqBandPicker = true;
   BuildFreqBandPicker();
-  speak("Choose band, " + speechBandMatchText(freqPickerBands[0], freqPickerFreqs[0]) + ", 1 of " + String(count));
+  speak(speechTr("Choose band, ") + speechBandMatchText(freqPickerBands[0], freqPickerFreqs[0]) + speechTr(", 1 of ") + String(count));
   return 2;
 }
 
@@ -6699,7 +6744,7 @@ void OpenFreqInput(int value) {
   touchrepeat = false;
   freqkeypadtune = true;
   BuildFreqKeypad();
-  speak("Frequency entry, " + String(speechBandName(freqInputBand)) + ", " + speechFreqInputText() + ", on OK");
+  speak(speechTr("Frequency entry, ") + String(speechBandName(freqInputBand)) + ", " + speechFreqInputText() + speechTr(", on OK"));
 }
 
 // Leaves direct frequency entry and goes back to the normal screen. Used by MODE,
@@ -6776,7 +6821,7 @@ void FreqKeypadConfirm() {
   showFreqInputStatus();
   tft.drawRect(4, 30, 312, 34, SignificantColor);
   cueError();
-  speak("Not valid, " + speechFreqInputText());
+  speak(speechTr("Not valid, ") + speechFreqInputText());
 }
 
 // DP-666 key while the entry screen is open.
@@ -6787,7 +6832,7 @@ void FreqInputNumber(int num) {
     if (freq_in < 10000) freq_in = freq_in * 10 + num;
     showFreqInputStatus();
     cueDigit(num);
-    speak(speechFreqInputText());
+    if (speechReadDigits) speak(speechFreqInputText());
   } else if (num == 13) {
     FreqKeypadConfirm();
   }
@@ -6797,7 +6842,7 @@ void FreqInputBackspace() {
   freq_in /= 10;
   showFreqInputStatus();
   cueBack();
-  speak("Deleted, " + speechFreqInputText());
+  speak(speechTr("Deleted, ") + speechFreqInputText());
 }
 
 // Activates a control: 0..4 band buttons, 5..20 keypad cells (7 and 11 are empty).
@@ -6816,7 +6861,7 @@ void FreqInputAction(byte focus) {
     case 4: case 5: case 6: FreqInputNumber(focus - 5); break;
     case 8: case 9: case 10: FreqInputNumber(focus - 6); break;
     case 3: cueBack(); CancelFreqEntry(); break;
-    case 12: freq_in = 0; showFreqInputStatus(); cueBack(); speak("Cleared"); break;
+    case 12: freq_in = 0; showFreqInputStatus(); cueBack(); speak(speechTr("Cleared")); break;
     case 13: FreqInputNumber(0); break;
     case 14: FreqInputBackspace(); break;
     case 15: FreqKeypadConfirm(); break;
@@ -6847,6 +6892,14 @@ void FreqInputCycleBand() {
   freqInputBand = freqInputBands[(i + 1) % 5];
   showFreqInputStatus();
   speak(String(speechBandName(freqInputBand)) + ", " + speechFreqInputText());
+}
+
+void NumpadBackspace() {
+  if (!DirectFrequencyEntryActive()) return;
+  speechStop();
+  freq_in /= 10;
+  if (freq_in) ShowNum(freq_in); else ShowFreq(0);
+  cueBackspace();
 }
 
 void NumpadProcess(int num) {
@@ -6897,7 +6950,7 @@ void NumpadProcess(int num) {
           FrequencySprite.drawString(String(freq_in) + " ", 218, -6);
           FrequencySprite.pushSprite(46, 46);
           FrequencySprite.unloadFont();
-          speak("Memory " + String(freq_in) + ", empty");
+          speak(speechTr("Memory ") + String(freq_in) + speechTr(", empty"));
           cueError();
           delay(500);
           memorypos = oldmemorypos;
@@ -6933,7 +6986,7 @@ void NumpadProcess(int num) {
       }
       ShowNum(freq_in);
       cueDigit(num);
-      speak("Memory " + String(freq_in));
+      if (speechReadDigits) speak(speechTr("Memory ") + String(freq_in));
     }
   } else {
     if (num == 127) {
@@ -6964,7 +7017,7 @@ void NumpadProcess(int num) {
             store = true;
           }
         } else if (result == 0) {
-          speak("Not valid, " + speechDigits(freq_in));
+          speak(speechTr("Not valid, ") + speechDigits(freq_in));
           ShowNum(freq_in);
           FrequencySprite.loadFont(freqfont == 1 ? FREQFONT1 : freqfont == 2 ? FREQFONT2 : freqfont == 3 ? FREQFONT3 : freqfont == 4 ? FREQFONT4 : FREQFONT0);
           FrequencySprite.setTextDatum(TR_DATUM);
@@ -6987,7 +7040,7 @@ void NumpadProcess(int num) {
       }
       ShowNum(freq_in);
       cueDigit(num);
-      speak(speechDigits(freq_in));
+      if (speechReadDigits) speak(speechDigits(freq_in));
     }
   }
 }
@@ -7112,7 +7165,7 @@ const char* textUI(uint16_t number) {
   if (number >= language_entrynumber) {
     return "Overflow";
   } else {
-    return (const char*)pgm_read_ptr(&(myLanguage[language][number]));
+    return (const char*)pgm_read_ptr(&(myLanguage[language == 2 ? 1 : 0][number]));
   }
 }
 

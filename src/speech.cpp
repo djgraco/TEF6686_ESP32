@@ -5,8 +5,17 @@
 // A 7-byte {mode, offset} command written straight into the I2C controller at 1 MHz takes about 86 us, so 11025
 // samples per second fit (11671 measured); Arduino Wire reaches about 6300.
 //
-// eSpeak NG: espeak-ng/espeak-ng through pschatzmann/arduino-espeak-ng (GPLv3); English-only data in speech_data.h.
+// eSpeak NG: espeak-ng/espeak-ng through pschatzmann/arduino-espeak-ng (GPLv3); English Max and Polish Sandro data in speech_data.h.
 #include "speech.h"
+#include "speech_locale.h"
+extern byte language;
+extern const char *textUI(uint16_t number);
+const char *speechTr(const char *english) {
+  if (language != 2) return english;
+  for (const SpeechTranslation &t : speechTranslations)
+    if (!strcmp(english, t.english)) return t.polish;
+  return english;
+}
 #include <Wire.h>
 #include <EEPROM.h>
 #include "hal/i2c_ll.h"
@@ -31,11 +40,14 @@ static const uint32_t RATE = 11025;   // samples per second to the TEF
 static const int32_t PEAK = 24000;    // offset peak (owner's choice in the DP-666 tests)
 
 static bool enabled = true;
-static volatile bool wantLithuanian = false, appliedLithuanian = false;
+static volatile bool wantPolish = true, appliedPolish = true;
 static volatile int volumePct = 100;       // speech level, applied to the samples
 static int savedVolume = 100;
 static volatile bool engineFailed = false;
 static volatile int wantedRate = 200, appliedRate = 0;
+static volatile int wantedPitch = 50, wantedRange = 100;
+static int appliedPitch = -1, appliedRange = -1;
+static int savedPitch = 50, savedRange = 100;
 
 // ---- TEF wave generator -----------------------------------------------------------------------------------------
 static void fillCmd(uint8_t *b, int16_t mode, int16_t offset, int16_t amp = -600, int16_t f = 20) {
@@ -178,7 +190,8 @@ static void synthTask(void *) {
   DBG("[speech] %u data files added, calling begin\n", (unsigned)(sizeof speechDataFiles / sizeof speechDataFiles[0]));
   bool ok = espeak.begin(60);
   DBG("[speech] begin returned %d\n", ok);
-  ok = ok && espeak.setVoice("en+max");
+  appliedPolish = wantPolish;
+  ok = ok && espeak.setVoice(appliedPolish ? "pl+sandro" : "en+max");
   DBG("[speech] eSpeak NG %s, free heap %u, largest block %u\n", ok ? "ready" : "FAILED", ESP.getFreeHeap(), heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
   if (!ok) {                               // not enough memory: the radio carries on without the voice
     engineFailed = true;
@@ -195,12 +208,15 @@ static void synthTask(void *) {
       DBG("[speech] skipped \"%s\": free heap %u, largest block %u\n", t.s, ESP.getFreeHeap(), heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
       continue;
     }
-    if (appliedLithuanian != wantLithuanian) {        // a voice change resets the rate, so it is applied again
-      appliedLithuanian = wantLithuanian;
-      espeak.setVoice(appliedLithuanian ? "lt+max" : "en+max");
+    if (appliedPolish != wantPolish) {        // a voice change resets the rate, so it is applied again
+      appliedPolish = wantPolish;
+      espeak.setVoice(appliedPolish ? "pl+sandro" : "en+max");
       appliedRate = 0;
+      appliedPitch = appliedRange = -1;
     }
     if (appliedRate != wantedRate) { espeak.setRate(wantedRate); appliedRate = wantedRate; }
+    if (appliedPitch != wantedPitch) { espeak.setPitch(wantedPitch); appliedPitch = wantedPitch; }
+    if (appliedRange != wantedRange) { espeak.setPitchRange(wantedRange); appliedRange = wantedRange; }
     renderId = t.id;
     sink.reset();
     synthBusy = true;
@@ -217,10 +233,10 @@ static void synthTask(void *) {
 static String forSpeech(String t) {
   static const char *const swaps[][2] = {
     {"dB\xC2\xB5V", " dB microvolt"}, {"dBuV", " dB microvolt"}, {"dBf", " dB femtowatt"}, {"\xC2\xB5s", " microseconds"},
-    {"WPM", " words per minute"}, {"MHz", " megahertz"}, {"kHz", " kilohertz"}, {"Hz", " hertz"}, {"%", " percent"}, {"...", " "},
+    {"dBμV", " dB microvolt"}, {"μs", " microseconds"}, {"WPM", " words per minute"}, {"MHz", " megahertz"}, {"kHz", " kilohertz"}, {"Hz", " hertz"}, {"%", " percent"}, {"...", " "},
     {"\n", ", "}, {">", " "}, {"<", " "}, {"&", " and "}, {"_", " "},
   };
-  for (auto &s : swaps) t.replace(s[0], s[1]);
+  for (auto &s : swaps) t.replace(s[0], speechTr(s[1]));
   t.trim();
   return t;
 }
@@ -268,7 +284,7 @@ static const uint32_t STACK_BYTES = 16384;
 static TaskHandle_t synthHandle = nullptr;
 
 // EEPROM: the bytes of the removed games' scores; values that do not fit mean "default".
-static const int EE_SPEECH_ON = 2303, EE_SPEECH_RATE = 2304, EE_SPEECH_VOLUME = 2306, EE_SPEECH_VOICE = 2309, EE_SPEECH_RATE_IDX = 2315;   // 0x5A = off; rate stored as wpm / 2
+static const int EE_SPEECH_ON = 2303, EE_SPEECH_RATE = 2304, EE_SPEECH_VOLUME = 2306, EE_SPEECH_VOICE = 2309, EE_SPEECH_RATE_IDX = 2315, EE_SPEECH_PITCH = 2316, EE_SPEECH_RANGE = 2317;   // 0x5A = off; rate stored as wpm / 2
 static int savedRate = 200;
 
 byte speechRateIndex(int wpm) {
@@ -286,7 +302,11 @@ void speechLoadSettings() {
   int v = EEPROM.readByte(EE_SPEECH_VOLUME);
   volumePct = (v >= 25 && v <= 100) ? speechVolumes[speechVolumeIndex(v)] : 100;
   savedVolume = volumePct;
-  wantLithuanian = EEPROM.readByte(EE_SPEECH_VOICE) == 0x17;   // 0x17 = Lithuanian
+  // Encoded indices distinguish our settings from erased / old games' bytes.
+  byte pitch = EEPROM.readByte(EE_SPEECH_PITCH), range = EEPROM.readByte(EE_SPEECH_RANGE);
+  wantedPitch = savedPitch = pitch >= 0x80 && pitch <= 0x8A ? (pitch - 0x80) * 10 : 50;
+  wantedRange = savedRange = range >= 0x80 && range <= 0x8A ? (range - 0x80) * 10 : 100;
+  wantPolish = EEPROM.readByte(EE_SPEECH_VOICE) != 0x45;   // 0x45 = English; unset / old build defaults to Polish
 }
 void speechSaveSettings() {
   savedRate = wantedRate;
@@ -294,16 +314,25 @@ void speechSaveSettings() {
   EEPROM.writeByte(EE_SPEECH_RATE, savedRate > 510 ? 255 : savedRate / 2);
   EEPROM.writeByte(EE_SPEECH_RATE_IDX, speechRateIndex(savedRate));
   EEPROM.writeByte(EE_SPEECH_VOLUME, volumePct);
-  EEPROM.writeByte(EE_SPEECH_VOICE, wantLithuanian ? 0x17 : 0);
+  EEPROM.writeByte(EE_SPEECH_VOICE, wantPolish ? 0x50 : 0x45);
   savedVolume = volumePct;
+  EEPROM.writeByte(EE_SPEECH_PITCH, 0x80 + wantedPitch / 10);
+  EEPROM.writeByte(EE_SPEECH_RANGE, 0x80 + wantedRange / 10);
+  savedPitch = wantedPitch;
+  savedRange = wantedRange;
   EEPROM.commit();
 }
 int speechSavedRate() { return savedRate; }
 void speechSetVolume(int percent) { volumePct = constrain(percent, 25, 100); }
 void speechRestoreVolume() { volumePct = savedVolume; }
 int speechVolume() { return volumePct; }
-void speechSetLithuanian(bool lt) { wantLithuanian = lt; }
-bool speechLithuanian() { return wantLithuanian; }
+void speechSetPitch(int value) { wantedPitch = ((constrain(value, 0, 100) + 5) / 10) * 10; }
+int speechPitch() { return wantedPitch; }
+void speechSetRange(int value) { wantedRange = ((constrain(value, 0, 100) + 5) / 10) * 10; }
+int speechRange() { return wantedRange; }
+void speechRestoreProsody() { wantedPitch = savedPitch; wantedRange = savedRange; }
+void speechSetPolish(bool pl) { wantPolish = pl; }
+bool speechPolish() { return wantPolish; }
 byte speechVolumeIndex(int p) {
   byte best = 0;
   for (byte i = 0; i < SPEECH_VOLUME_COUNT; i++) if (abs(speechVolumes[i] - p) < abs(speechVolumes[best] - p)) best = i;
@@ -407,13 +436,23 @@ bool speechCapturing() { return captureDepth > 0 && muteDepth == 0; }
 
 void speechNoteShortened(const String &full, const String &shown) { shortFull = full; shortShown = shown; }
 
+static bool speechIsUsageHint(const String &text) {
+  // Match known UI hints in either UI language; never filter arbitrary warning / RDS text.
+  static const uint16_t hints[] = {32, 33, 184, 329, 333};
+  for (uint16_t entry : hints) if (text == textUI(entry)) return true;
+  return false;
+}
+
 void speechCaptureAdd(const String &text) {
   if (!speechCapturing()) return;
   String t = (shortShown.length() && text == shortShown) ? shortFull : text;
   t.trim();
   if (!t.length()) return;
-  if (t == "PRESS MODE TO EXIT AND STORE") t = "Menu";       // the main menu has just opened
-  else if (t.startsWith("PRESS ")) return;                   // other button hints: noise for the voice
+  t = speechTr(t.c_str());
+  if (!speechHints && speechIsUsageHint(t)) {
+    if (t == textUI(32)) t = speechTr("Menu"); // keep a short indication when the menu opens
+    else return;
+  }
   if (captureText.length()) {
     if (captureText.endsWith(t)) return;   // drawn twice (shadow, highlight)
     captureText += ", ";

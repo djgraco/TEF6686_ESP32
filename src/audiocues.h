@@ -20,6 +20,7 @@ extern byte audiofeedback;
 //   cueError     low buzz: refused
 //   cueDigit     tick, pitch per digit 0 - 9 (keypad entry); the digit itself in morse mode
 void cuePosition(byte index, byte count);
+void cueAudioFeedback(byte previousMode);  // includes an audible transition to Off
 void cueValue(bool up);
 void cueOpen();
 void cueBack();
@@ -27,6 +28,7 @@ void cueOnOff(bool on);
 void cueConfirm();
 void cueError();
 void cueDigit(byte digit);
+void cueBackspace();  // short tick below all keypad digit pitches
 
 // Morse (on + morse only): digits, letters, point and space. The text plays from loop()
 // through morseStep(), so the radio keeps running; any cue or morseStop() cuts it short.

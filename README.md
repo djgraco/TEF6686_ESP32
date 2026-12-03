@@ -10,9 +10,13 @@ Speech comes out of the **radio's own speaker**: no cables, no phone, no extra h
 the voice with [eSpeak NG](https://github.com/espeak-ng/espeak-ng) and plays it through the TEF6686's
 built-in wave generator.
 
+The `tefaccessible` branch adds Polish speech and menus to the DP-666 screen reader developed in
+[vytska69/TEF6686_ESP32](https://github.com/vytska69/TEF6686_ESP32/tree/dp666-speech).
+It starts from commit `996c4d3` of that branch.
+
 ## Download and flash
 
-Get the latest [release](../../releases), unzip it and run the script for your computer:
+For a packaged release of this branch, unzip it and run the script for your computer:
 
 | System | Script |
 |---|---|
@@ -26,8 +30,7 @@ On Windows you may need the CH340 USB driver.
 
 ## Accessibility features
 
-- **Voice**: eSpeak NG, English "max" voice (en+max). A **Lithuanian** voice (lt+max) can be chosen;
-  menus stay in English.
+- **Voice**: eSpeak NG, Polish Sandro (`pl+sandro`) or English Max (`en+max`). Menus are available in Polish and English.
 - **Everything is spoken**: frequency, band, mode, bandwidth, step, stereo, signal, menus with
   "N of M" position and current value, buttons, the frequency keypad, the band picker and warnings.
 - **RDS**: station name (PS) and programme type after tuning, radio text (manual or automatic),
@@ -60,9 +63,9 @@ The DP-666 keypad works with the screen off.
 - Speech on/off
 - Speech rate: 80-450 wpm natively, 500-900 wpm with [sonic](https://github.com/waywardgeek/sonic)
 - Speech volume
-- Voice (English / Lithuanian)
+- Voice, inflection and pitch
 - Screen off (screen curtain)
-- Verbosity (brief / full)
+- Speech detail (full / brief), usage hints and read typed digits
 - Signal after tuning
 - Hourly time
 - Automatic radio text
@@ -76,7 +79,7 @@ The DP-666 keypad works with the screen off.
 
 ## Building
 
-PlatformIO: `pio run`. The flags in `platformio.ini` make an English-only build without the games and
+PlatformIO: `pio run -e esp32`. The flags in `platformio.ini` make a Polish and English build without the games and
 splash screen so that eSpeak fits in flash. The serial port is found automatically; with several
 serial devices use `pio run -t upload --upload-port COM5`.
 
@@ -122,3 +125,19 @@ This program is distributed in the hope that it will be useful, but WITHOUT ANY 
 ## If you like this software
 [!["Buy Me A Coffee"](https://www.buymeacoffee.com/assets/img/custom_images/orange_img.png)](https://www.buymeacoffee.com/pe5pvb)
 
+
+## Polish dictionary v25
+
+DJ Graco’s Polish dictionary sources are [in the repository](tools/speech-data/dictsource).
+The voice data in this branch uses eSpeak NG 1.52.0 and the reduced phoneme tables
+recorded in [the manifest](tools/speech-data/manifest.json).
+
+To rebuild the dictionary, use the eSpeak NG 1.52.0 dictionary compiler. From the
+repository root, extract the voice data used by the firmware:
+
+```sh
+python tools/speech-data/extract_data.py src/speech_data.h tools/speech-data/manifest.json espeak-ng-data
+```
+
+From `tools/speech-data/dictsource`, run `espeak-ng --path=/absolute/path/to/espeak-ng-data --compile=pl`.
+Then, from the repository root, run `python tools/make_speech_data.py espeak-ng-data src/speech_data.h`.

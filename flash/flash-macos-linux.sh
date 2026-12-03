@@ -38,8 +38,11 @@ if [ -z "$ESPTOOL" ]; then
   ESPTOOL="./esptool-bin/esptool"
 fi
 
-PORT_ARGS=()
-[ $# -ge 1 ] && PORT_ARGS=(--port "$1")
+PORT=${1:-}
+while [ -z "$PORT" ]; do
+  read -r -p "Serial port (for example /dev/ttyUSB0): " PORT
+done
+PORT_ARGS=(--port "$PORT")
 
 echo
 echo "1. Turn the radio off and connect it to this computer with USB."

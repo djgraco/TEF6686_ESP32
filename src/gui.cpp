@@ -5,6 +5,7 @@ extern bool amWide;
 extern bool amCar;
 extern bool screenDarkSet;
 extern bool speechBrief, speechSignalAfterTune, speechHourly, speechAutoRT;
+extern bool speechReadDigits;
 extern byte speechTuneDelayIdx;
 void speechExtraSave();
 void applyScreenDark();
@@ -3506,6 +3507,118 @@ void BuildDisplay() {
   USold = 99;
 }
 
+// Named choices report their current value; numeric editors retain direction cues.
+// Called after rendering, both on entry and after an edit. It never changes settings.
+static bool CueMenuChoice(byte value, byte count) {
+  if (value >= count) return false;
+  cuePosition(value, count);
+  return true;
+}
+static bool CueMenuToggle(bool on) {
+  cueOnOff(on);
+  return true;
+}
+static bool CueMenuValue(byte previousAudiofeedback) {
+  switch (menupage) {
+    case MAINSETTINGS:
+      switch (menuoption) {
+        case ITEM2: return CueMenuToggle(touchrotating);
+        case ITEM3:
+          switch (tot) {
+            case 0: return CueMenuChoice(0, 5);
+            case 15: return CueMenuChoice(1, 5);
+            case 30: return CueMenuChoice(2, 5);
+            case 60: return CueMenuChoice(3, 5);
+            case 90: return CueMenuChoice(4, 5);
+          }
+          return false;
+        case ITEM4: return CueMenuChoice(autosquelch ? 2 : usesquelch ? 1 : 0, 3);
+        case ITEM7: return CueMenuChoice(bandFM, FM_BAND_CNT);
+        case ITEM8: return CueMenuChoice(bandAM, AM_BAND_CNT);
+        case ITEM9: return CueMenuChoice(longbandpress, 3);
+        case ITEM10: return CueMenuChoice(spispeed, SPI_SPEED_COUNT);
+      }
+      break;
+    case AUDIOSETTINGS:
+      switch (menuoption) {
+        case ITEM2: cueAudioFeedback(previousAudiofeedback); return true;
+        case ITEM3: return CueMenuChoice(audiomode, 2);  // Stereo, MPX
+        case ITEM7: return CueMenuChoice(fmdeemphasis, DEEMPHASIS_COUNT);
+      }
+      break;
+    case DISPLAYSETTINGS:
+      switch (menuoption) {
+        case ITEM1: return CueMenuChoice(language == 2 ? 1 : 0, 2);
+        case ITEM3: return CueMenuToggle(showmodulation);
+        case ITEM4: return CueMenuChoice(screensaverset, sizeof(screensaverOptions) / sizeof(screensaverOptions[0]));
+        case ITEM5: return CueMenuChoice(poweroptions, RADIO_POWER_MODE_CNT);
+        case ITEM6: return CueMenuChoice(batteryoptions, RADIO_BATTERY_CNT);
+        case ITEM7: return CueMenuChoice(unit, sizeof(unitString) / sizeof(unitString[0]));
+        case ITEM8: return CueMenuToggle(showclock);
+        case ITEM9: return CueMenuChoice(CurrentTheme, sizeof(Theme) / sizeof(Theme[0]));
+      }
+      break;
+    case RDSSETTINGS:
+      switch (menuoption) {
+        case ITEM1: return CueMenuChoice(showrdserrors, 3);
+        case ITEM2: return CueMenuChoice(radio.rds.region, 4);
+        case ITEM3: return CueMenuChoice(radio.underscore, 3);
+        case ITEM4: return CueMenuToggle(radio.rds.filter);
+        case ITEM5: return CueMenuToggle(radio.rds.pierrors);
+        case ITEM6: return CueMenuChoice(af, 3);
+        case ITEM7: return CueMenuToggle(radio.rds.rtbuffer);
+        case ITEM8: return CueMenuToggle(radio.rds.sortaf);
+        case ITEM9: return CueMenuChoice(radio.rds.fastps, 3);
+        case ITEM10: return CueMenuToggle(showlongps);
+      }
+      break;
+    case FMSETTINGS:
+      switch (menuoption) {
+        case ITEM6: return CueMenuToggle(softmutefm);
+        case ITEM8: return CueMenuChoice(fmdefaultstepsize, 3);
+        case ITEM9:
+          if (!fullsearchrds) { cueError(); return true; }
+          return CueMenuToggle(fmsi);
+      }
+      break;
+    case AMSETTINGS:
+      switch (menuoption) {
+        case ITEM1: return CueMenuToggle(softmuteam);
+        case ITEM4: return CueMenuToggle(showSWMIBand);
+        case ITEM8: return CueMenuChoice(mwstepsize, 2);  // 9, 10 kHz
+        case ITEM10: return CueMenuToggle(amCar);
+      }
+      break;
+    case CONNECTIVITY:
+      switch (menuoption) {
+        case ITEM1: return CueMenuChoice(USBmode, 2);  // XDRGTK, RDS Spy
+        case ITEM2: return CueMenuToggle(wifi);
+        case ITEM6: return CueMenuToggle(XDRGTKMuteScreen);
+        case ITEM8: return CueMenuToggle(autoDST);
+        case ITEM9: return CueMenuChoice(clockampm, 2);  // 24, 12 hours
+        case ITEM10: return CueMenuToggle(radio.rds.PICTlock != 0);
+      }
+      break;
+    case DXMODE:
+      switch (menuoption) {
+        case ITEM5: return CueMenuChoice(scanmem, 2);  // memory scan behaviour
+        case ITEM6: return CueMenuChoice(scancancel, 3);
+        case ITEM7: return CueMenuToggle(scanmute);
+        case ITEM8: return CueMenuToggle(autolog);
+        case ITEM9: return CueMenuToggle(scanholdonsignal);
+      }
+      break;
+    case AUTOMEM:
+      switch (menuoption) {
+        case ITEM6: return CueMenuToggle(mempionly);
+        case ITEM7: return CueMenuChoice(memdoublepi, 3);
+      }
+      break;
+  }
+  return false;
+}
+
+
 void MenuUpDown(bool dir) {
   SpeechCapture speechMenu(true);
   if (menuopen && IsSetupPage(menupage)) { AdjustSetupMenu(dir); return; }
@@ -3556,9 +3669,9 @@ void MenuUpDown(bool dir) {
 
     if (hardwaremodel == PORTABLE_TOUCH_ILI9341) ShowOneButton(menuoption, menuitem, true); else ShowOneLine(menuoption, menuitem, true);
     cuePosition(menuitem, items[menupage]);
-    if (!speechBrief) speechCaptureAdd(String(menuitem + 1) + " of " + String(items[menupage]));   // position in the list
+    if (!speechBrief) speechCaptureAdd(String(menuitem + 1) + speechTr(" of ") + String(items[menupage]));   // position in the list
   } else {
-    cueValue(dir);
+    const byte previousAudiofeedback = audiofeedback;
     switch (CurrentTheme) {
       case 7: OneBigLineSprite.pushImage(-11, -88, 292, 170, popupbackground_wo); break;
       default: OneBigLineSprite.pushImage(-11, -88, 292, 170, popupbackground); break;
@@ -3923,6 +4036,9 @@ void MenuUpDown(bool dir) {
       case DISPLAYSETTINGS:
         switch (menuoption) {
           case ITEM1:
+#ifdef SPEECH_ENGLISH_ONLY
+            language = language == 2 ? 0 : 2;   // retain the standard firmware's EEPROM codes
+#else
             if (dir) {
               language ++;
               if (language == language_totalnumber) language = 0;
@@ -3930,6 +4046,7 @@ void MenuUpDown(bool dir) {
               language --;
               if (language > language_totalnumber) language = language_totalnumber - 1;
             }
+#endif
 
             UpdateFonts(0);
             SPK(OneBigLineSprite).drawString(textUI(0), 135, 0);
@@ -4858,6 +4975,7 @@ void MenuUpDown(bool dir) {
         }
         break;
     }
+    if (!CueMenuValue(previousAudiofeedback)) cueValue(dir);
   }
 }
 
@@ -4888,6 +5006,8 @@ void DoMenu() {
     if (menupage == MAINSETTINGS && menuitem == 0) child = DEVICESETTINGS;
     if (menupage == DISPLAYSETTINGS && menuitem == 9) child = SCREENSETTINGS;
     if (menupage == DEVICESETTINGS && menuitem == 7) child = SPEECHSETTINGS;
+    if (menupage == SPEECHSETTINGS && menuitem == 3) child = VOICESETTINGS;
+    if (menupage == SPEECHSETTINGS && menuitem == 5) child = SPEECHDETAILSETTINGS;
     if (child >= 0) {
       cueOpen();
       menupage = child;
@@ -5730,7 +5850,7 @@ void DoMenu() {
               wc.setStaticIP(wifiStaticIP, wifiIP, wifiGateway, wifiSubnet);
               tftPrint(ACENTER, textUI(32), 155, 202, ActiveColor, ActiveColorSmooth, 16);
               // the portal blocks until it is done: say how to reach it first
-              speechSayNow(String(textUI(53)) + " T E F underscore " + String(ESP_getChipId()) + ", " + textUI(54) +
+              speechSayNow(String(textUI(53)) + speechTr(" T E F underscore ") + String(ESP_getChipId()) + ", " + textUI(54) +
                            ", at 192.168.4.1. Press mode to exit.");
               wc.startConfigurationPortal(26);
               XDRGTK_key = XDRGTK_key_input.getValue();
@@ -5921,7 +6041,7 @@ void DoMenu() {
       case AUTOMEM:
         switch (menuoption) {
           case ITEM1:
-            speechSayNow("Starting auto scan");   // the scan blocks the loop, so it is said first
+            speechSayNow(speechTr("Starting auto scan"));   // the scan blocks the loop, so it is said first
             Infoboxprint(textUI(270));
             switch (doAutoMemory(memstartfreq, memstopfreq, memstartpos, memstoppos, mempionly, memdoublepi)) {
               case 0:
@@ -6028,6 +6148,7 @@ void DoMenu() {
         }
         break;
     }
+    if (menuopen) CueMenuValue(audiofeedback);
   } else {
     if (menupage == CONNECTIVITY && menuoption == ITEM2) {
       tryWiFi();
@@ -6102,7 +6223,7 @@ String removeNewline(String inputString) {
 
 void drawButton(const char* text, byte button_number, bool active, bool selected, int yOffset, bool showUnderline, int spacingY) {
   SpeechCapture speechButton(selected);   // the focused button is read: label, and "on" when it is the current one
-  if (selected) speechCaptureAdd(active ? String(text) + ", on" : String(text));
+  if (selected) speechCaptureAdd(active ? String(text) + speechTr(", on") : String(text));
   SpeechCapture speechButtonRest(false);   // the label drawn below is already said
   const int buttonWidth = 70;
   const int buttonHeight = 30;
@@ -6170,12 +6291,14 @@ static byte setupValue;
 static bool meterCalibrationActive;
 
 bool IsSetupPage(byte page) {
-  return page == SCREENSETTINGS || page == DEVICESETTINGS || page == SPEECHSETTINGS;
+  return page == SCREENSETTINGS || page == DEVICESETTINGS || page == SPEECHSETTINGS || page == VOICESETTINGS || page == SPEECHDETAILSETTINGS;
 }
 int SetupMenuTitle(byte page) {
   if (page == SCREENSETTINGS) return 337;
   if (page == DEVICESETTINGS) return 335;
   if (page == SPEECHSETTINGS) return 358;
+  if (page == VOICESETTINGS) return 359;
+  if (page == SPEECHDETAILSETTINGS) return 362;
   return 189 + page - 1;
 }
 // Screen: frequency font, 180 degree flip, frequency keypad, touch calibration (touch model only).
@@ -6184,33 +6307,54 @@ int SetupMenuTitle(byte page) {
 static byte ScreenItemCount() {
   return hardwaremodel == PORTABLE_TOUCH_ILI9341 ? 4 : 3;
 }
+#ifdef SPEECH_ENGLISH_ONLY
+static const byte DEVICE_RESET_ITEM = 8;
+#else
+static const byte DEVICE_RESET_ITEM = 7;
+#endif
 static bool SetupIsAction(byte page, byte item) {        // yes / no prompts
-  return (page == SCREENSETTINGS && item == 3) || (page == DEVICESETTINGS && item == 6);
+  return (page == SCREENSETTINGS && item == 3) || (page == DEVICESETTINGS && item == DEVICE_RESET_ITEM);
 }
 int SetupMenuLabel(byte page, byte item) {
   if (page == MAINSETTINGS && item == 0) return 334;
   if (page == DISPLAYSETTINGS && item == 9) return 336;
   const int screen[] = {85, 340, 331, 283};
 #ifdef SPEECH_ENGLISH_ONLY
-  const int device[] = {108, 338, 339, 341, 350, 342, 343, 356};   // + Screen reader (a page of its own)
+  const int device[] = {108, 338, 339, 341, 350, 342, 372, 356, 343};   // + Screen reader (a page of its own)
   const int speechPage[] = {352, 353, 354, 359, 357, 362, 365, 366, 367, 368};  // speech, rate, volume, voice, screen off,
+  const int voicePage[] = {359, 375, 376};
+  const int detailPage[] = {362, 377, 378};
+  if (page == SPEECHDETAILSETTINGS && item < sizeof(detailPage) / sizeof(detailPage[0])) return detailPage[item];
+  if (page == VOICESETTINGS && item < 3) return voicePage[item];
   if (page == SPEECHSETTINGS && item < 10) return speechPage[item];   // verbosity, signal, hourly, auto RT, tuning delay
 #else
-  const int device[] = {108, 338, 339, 341, 350, 342, 343};
+  const int device[] = {108, 338, 339, 341, 350, 342, 372, 343};
 #endif
   if (page == SCREENSETTINGS && item < ScreenItemCount()) return screen[item];
   if (page == DEVICESETTINGS && item < sizeof(device) / sizeof(device[0])) return device[item];
   return 0;
 }
 static byte SetupCurrentValue(byte page, byte item) {
+  if (page == SPEECHDETAILSETTINGS) {
+    switch (item) {
+      case 0: return speechBrief;
+      case 1: return speechHints;
+      case 2: return speechReadDigits;
+    }
+  }
+  if (page == VOICESETTINGS) {
+    switch (item) {
+      case 0: return speechPolish();
+      case 1: return speechRange() / 10;
+      case 2: return speechPitch() / 10;
+    }
+  }
   if (page == SPEECHSETTINGS) {
     switch (item) {
       case 0: return speechEnabled();
       case 1: return speechRateIndex(speechRate());
       case 2: return speechVolumeIndex(speechVolume());
-      case 3: return speechLithuanian();
       case 4: return screenDarkSet;
-      case 5: return speechBrief;
       case 6: return speechSignalAfterTune;
       case 7: return speechHourly;
       case 8: return speechAutoRT;
@@ -6231,6 +6375,7 @@ static byte SetupCurrentValue(byte page, byte item) {
       case 2: return optenc;
       case 3: return invertdisplay;
       case 4: return arsdisplay;
+      case 6: return keypadCurrentBand;
 
     }
   }
@@ -6241,14 +6386,17 @@ static String SetupValueText(byte page, byte item, byte value) {
   if (page == DEVICESETTINGS && item == 0) return textUI(109 + value);
   if (SetupIsAction(page, item)) return textUI(value ? 345 : 344);
   if (page == DEVICESETTINGS && item == 5) return textUI(349);
+  if (page == DEVICESETTINGS && item == 6) return textUI(value ? 373 : 86);
   if (page == SPEECHSETTINGS && item == 1) return String(speechRates[value]) + " WPM";
   if (page == SPEECHSETTINGS && item == 2) return String(speechVolumes[value]) + "%";
-  if (page == SPEECHSETTINGS && item == 3) return textUI(value ? 361 : 360);
-  if (page == SPEECHSETTINGS && item == 5) return textUI(value ? 364 : 363);
-  if (page == SPEECHSETTINGS && item == 9) return textUI(369 + value);
+  if (page == VOICESETTINGS && item == 0) return textUI(value ? 361 : 360);
+  if (page == SPEECHDETAILSETTINGS && item == 0) return textUI(value ? 364 : 363);
+  if (page == SPEECHSETTINGS && item == 9) return textUI(value == 3 ? 374 : 369 + value);
+  if (page == VOICESETTINGS && (item == 1 || item == 2)) return String(value * 10);
   return textUI(value ? 31 : 30);
 }
 String SetupMenuValue(byte page, byte item) {
+  if (page == SPEECHSETTINGS && (item == 3 || item == 5)) return ">";
   if (page == DEVICESETTINGS && item == 7) return ">";                  // opens the Screen reader page
   if (!IsSetupPage(page) || SetupIsAction(page, item) || (page == DEVICESETTINGS && item == 5)) return "";
   return SetupValueText(page, item, SetupCurrentValue(page, item));
@@ -6261,6 +6409,9 @@ static void DrawSetupValue() {
   OneBigLineSprite.setTextColor(PrimaryColor, PrimaryColorSmooth, false);
   OneBigLineSprite.setTextDatum(TC_DATUM);
   SPK(OneBigLineSprite).drawString(SetupValueText(menupage, menuitem, setupValue), 135, 0);
+  if (menupage == SPEECHDETAILSETTINGS && menuitem == 0) {
+    speechCaptureAdd(speechTr(setupValue ? "Without menu position and programme type" : "With menu position and programme type"));
+  }
   OneBigLineSprite.pushSprite(24, 118);
 }
 String FitSetupText(String text, int width) {
@@ -6303,6 +6454,21 @@ void DrawTouchCalibrationScreen() {
   DrawSetupTitle(textUI(283), 45, PrimaryColor, PrimaryColorSmooth);
   DrawSetupTitle(textUI(282), 120, ActiveColor, ActiveColorSmooth);
 }
+static byte SetupValueCount() {
+  byte count = 2;
+  if (menupage == SCREENSETTINGS && menuitem == 0) count = sizeof(FreqFont) / sizeof(FreqFont[0]);
+  if (menupage == DEVICESETTINGS && menuitem == 0) count = RADIO_HARDWARE_CNT;
+  if (menupage == SPEECHSETTINGS && menuitem == 1) count = SPEECH_RATE_COUNT;
+  if (menupage == SPEECHSETTINGS && menuitem == 2) count = SPEECH_VOLUME_COUNT;
+  if (menupage == SPEECHSETTINGS && menuitem == 9) count = 4;
+  if (menupage == VOICESETTINGS && (menuitem == 1 || menuitem == 2)) count = 11;
+  return count;
+}
+static void CueSetupValue() {
+  if (meterCalibrationActive) return;
+  const byte count = SetupValueCount();
+  if (count == 2) cueOnOff(setupValue); else cuePosition(setupValue, count);
+}
 void OpenSetupMenu() {
   SpeechCapture speechMenu(true);
   if (!SetupMenuLabel(menupage, menuitem)) return;
@@ -6313,32 +6479,31 @@ void OpenSetupMenu() {
   showMenuOpenTouchButtons();
   int label = SetupMenuLabel(menupage, menuitem);
   if (menupage == SCREENSETTINGS && menuitem == 3) label = 346;
-  if (menupage == DEVICESETTINGS && menuitem == 6) label = 347;
+  if (menupage == DEVICESETTINGS && menuitem == DEVICE_RESET_ITEM) label = 347;
   SetupPrompt(label);
   if (menupage == DEVICESETTINGS && menuitem == 5) {
     meterCalibrationActive = true;
     analogWrite(SMETERPIN, 511);
   }
   DrawSetupValue();
+  CueSetupValue();
 }
 void AdjustSetupMenu(bool dir) {
   SpeechCapture speechMenu(true);
   if (meterCalibrationActive) return;
-  int count = 2;
-  if (menupage == SCREENSETTINGS && menuitem == 0) count = sizeof(FreqFont) / sizeof(FreqFont[0]);
-  if (menupage == DEVICESETTINGS && menuitem == 0) count = RADIO_HARDWARE_CNT;
-  if (menupage == SPEECHSETTINGS && menuitem == 1) count = SPEECH_RATE_COUNT;
-  if (menupage == SPEECHSETTINGS && menuitem == 2) count = SPEECH_VOLUME_COUNT;
-  if (menupage == SPEECHSETTINGS && menuitem == 9) count = 3;
+  const byte count = SetupValueCount();
   setupValue = (setupValue + (dir ? 1 : count - 1)) % count;
   if (menupage == SPEECHSETTINGS && menuitem == 1) speechSetRate(speechRates[setupValue]);   // heard at once
   if (menupage == SPEECHSETTINGS && menuitem == 2) speechSetVolume(speechVolumes[setupValue]);
+  if (menupage == VOICESETTINGS && menuitem == 1) speechSetRange(setupValue * 10);
+  if (menupage == VOICESETTINGS && menuitem == 2) speechSetPitch(setupValue * 10);
   DrawSetupValue();
-  if (count == 2) cueOnOff(setupValue); else cuePosition(setupValue, count);
+  CueSetupValue();
 }
 void CancelSetupMenu() {
   speechSetRate(speechSavedRate());   // a rate tried while browsing is dropped unless it was accepted
   speechRestoreVolume();
+  speechRestoreProsody();
   if (meterCalibrationActive) analogWrite(SMETERPIN, 0);
   meterCalibrationActive = false;
   setupValue = 0;
@@ -6364,14 +6529,24 @@ void AcceptSetupMenu() {
       case 0: speechSetEnabled(setupValue); speechSaveSettings(); applyScreenDark(); break;
       case 1: speechSetRate(speechRates[setupValue]); speechSaveSettings(); break;
       case 2: speechSetVolume(speechVolumes[setupValue]); speechSaveSettings(); break;
-      case 3: speechSetLithuanian(setupValue); speechSaveSettings(); break;
       case 4: screenDarkSet = setupValue; saveScreenDark(); applyScreenDark(); break;
-      case 5: speechBrief = setupValue; speechExtraSave(); break;
       case 6: speechSignalAfterTune = setupValue; speechExtraSave(); break;
       case 7: speechHourly = setupValue; speechExtraSave(); break;
       case 8: speechAutoRT = setupValue; speechExtraSave(); break;
       case 9: speechTuneDelayIdx = setupValue; speechExtraSave(); break;
     }
+  } else if (menupage == SPEECHDETAILSETTINGS) {
+    if (menuitem == 0) speechBrief = setupValue;
+    else if (menuitem == 1) speechHints = setupValue;
+    else if (menuitem == 2) speechReadDigits = setupValue;
+    speechExtraSave();
+  } else if (menupage == VOICESETTINGS) {
+    switch (menuitem) {
+      case 0: speechSetPolish(setupValue); break;
+      case 1: speechSetRange(setupValue * 10); break;
+      case 2: speechSetPitch(setupValue * 10); break;
+    }
+    speechSaveSettings();
   } else if (menupage == DEVICESETTINGS) {
     switch (menuitem) {
       case 0: hardwaremodel = setupValue; break;
@@ -6392,7 +6567,8 @@ void AcceptSetupMenu() {
         EEPROM.commit();
         break;
       case 4: ApplyArsDisplay(setupValue); break;
-      case 6:
+      case 6: keypadCurrentBand = setupValue; break;
+      case DEVICE_RESET_ITEM:
         if (setupValue) {
           SetupPrompt(348);
           WaitSetupControlsReleased();
@@ -6414,8 +6590,8 @@ void BackSetupMenu() {
   if (menuopen) {
     menuopen = false;
   } else {
-    byte parent = menupage == SCREENSETTINGS ? DISPLAYSETTINGS : menupage == SPEECHSETTINGS ? DEVICESETTINGS : MAINSETTINGS;
-    menuitem = menupage == SCREENSETTINGS ? 9 : menupage == SPEECHSETTINGS ? 7 : 0;
+    byte parent = menupage == SPEECHDETAILSETTINGS ? SPEECHSETTINGS : menupage == VOICESETTINGS ? SPEECHSETTINGS : menupage == SCREENSETTINGS ? DISPLAYSETTINGS : menupage == SPEECHSETTINGS ? DEVICESETTINGS : MAINSETTINGS;
+    menuitem = menupage == SPEECHDETAILSETTINGS ? 5 : menupage == VOICESETTINGS ? 3 : menupage == SCREENSETTINGS ? 9 : menupage == SPEECHSETTINGS ? 7 : 0;
     menuoption = ITEM1 + menuitem * ITEM_GAP;
     menupage = parent;
     submenu = true;

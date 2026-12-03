@@ -26,8 +26,18 @@ if not defined ESPTOOL (
   set "ESPTOOL=esptool-bin\esptool.exe"
 )
 
-set "PORT_ARG="
-if not "%~1"=="" set "PORT_ARG=--port %~1"
+set "TEF_COM=%~1"
+:select_port
+if not defined TEF_COM set /p "TEF_COM=Podaj numer portu COM lub pelna nazwe, np. 5 albo COM5: "
+set "PORT="
+for /f "delims=" %%p in ('powershell -NoProfile -Command "$p=([string]$env:TEF_COM).Trim(); if ($p -match '^(?:COM)?([1-9][0-9]*)$') { 'COM'+$matches[1] }"') do set "PORT=%%p"
+if not defined PORT (
+  echo Nieprawidlowy port. Wpisz np. 5 albo COM5.
+  set "TEF_COM="
+  goto select_port
+)
+set "PORT_ARG=--port %PORT%"
+echo Wybrano port %PORT%.
 
 echo.
 echo 1. Turn the radio off and connect it to this computer with USB.
