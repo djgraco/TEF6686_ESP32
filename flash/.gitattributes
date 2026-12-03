@@ -1,2 +1,2 @@
-*.bat text eol=crlf
+flash.bat -text
 *.sh text eol=lf

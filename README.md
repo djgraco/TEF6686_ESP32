@@ -14,19 +14,46 @@ The `tefaccessible` branch adds Polish speech and menus to the DP-666 screen rea
 [vytska69/TEF6686_ESP32](https://github.com/vytska69/TEF6686_ESP32/tree/dp666-speech).
 It starts from commit `996c4d3` of that branch.
 
-## Download and flash
+## Flash a packaged build
 
-For a packaged release of this branch, unzip it and run the script for your computer:
+Unzip the complete TefAccessible firmware package. Open a terminal in the
+extracted directory and run the original PE5PVB Dev Beta script for your system.
 
-| System | Script |
+| System | Command |
 |---|---|
-| Windows | `flash-windows.bat` (double-click; optional: `flash-windows.bat COM5`) |
-| macOS / Linux | `./flash-macos-linux.sh` (optional: `./flash-macos-linux.sh /dev/ttyUSB0`) |
+| Windows | `flash.bat` |
+| Linux | `bash ./flash.sh` |
+| macOS | `bash ./flash_mac.sh` |
 
-The script downloads [esptool](https://github.com/espressif/esptool) if it is not installed. Then:
-turn the radio off, connect USB, **hold BOOT and turn the radio on**, and press a key in the script.
-Only the program is written: **settings and memory channels are kept**.
-On Windows you may need the CH340 USB driver.
+On Windows the script lists the available ports and uses the included
+`esptool.exe`. Enter just the port number, for example `5` for `COM5`. On Linux
+and macOS, install [esptool](https://github.com/espressif/esptool) so that
+`esptool` or `esptool.py` is available on your PATH, then select the port from
+the script's list.
+
+For the DP-666, answer **Y** at the BOOT prompt. Turn off the radio, hold
+**BOOT** while turning it on, then press a key in the script to start writing.
+The scripts use **921600 baud**. They also clear the diagnostic coredump
+partition. Saved settings and memory channels are kept.
+
+### Assemble a firmware package
+
+Copy the scripts from [`flash/`](flash) into the same directory as the image
+files. Include `bootloader.bin`, `partitions.bin`, and `firmware.bin` from the
+TefAccessible build and `boot_app0.bin` from its ESP32 framework package.
+Include the original PE5PVB Dev Beta `coredump_blank.bin` and, for Windows,
+its `esptool.exe`.
+
+| Address | File |
+|---|---|
+| `0x1000` | `bootloader.bin` |
+| `0x8000` | `partitions.bin` |
+| `0xE000` | `boot_app0.bin` |
+| `0x10000` | `firmware.bin` |
+| `0x3C0000` | `coredump_blank.bin` |
+
+Use the partition layout from this branch. The PE5PVB Dev Beta used as the
+script source has the same partition layout.
 
 ## Accessibility features
 
@@ -80,8 +107,8 @@ The DP-666 keypad works with the screen off.
 ## Building
 
 PlatformIO: `pio run -e esp32`. The flags in `platformio.ini` make a Polish and English build without the games and
-splash screen so that eSpeak fits in flash. The serial port is found automatically; with several
-serial devices use `pio run -t upload --upload-port COM5`.
+splash screen so that eSpeak fits in flash. To upload directly from PlatformIO, use
+`pio run -e esp32 -t upload --upload-port COM5`, with your own port.
 
 - eSpeak NG is vendored in `lib/espeak-ng`, from
   [pschatzmann/arduino-espeak-ng](https://github.com/pschatzmann/arduino-espeak-ng).
