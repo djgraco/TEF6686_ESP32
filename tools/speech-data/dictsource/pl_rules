@@ -10,6 +10,9 @@
 
 .L04  i  im  imi  ich  iemu  iego
 
+// Noun stems in -ista with regular stress in -iście.
+.L05  akordeon elektron felieton human ideal instrumental kolon material nacjonal organ perkusjon personal pian polon profesjonal real regional saksofon satan socjal sol specjal uniwersal wiolonczel wokal
+
 
 .group	 a
         a          a
@@ -323,6 +326,7 @@ tekton) i (kach_   =i
     @l) i (śmy_    =i
     @n) i (ście_   =i
     @l) i (ście_   =i
+ _L05) i (ście_+   i  // Prefer the noun match over the verb-ending rules.
 
      @) i (byśmy_  =i
      @) i (byście_ =i

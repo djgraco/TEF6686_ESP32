@@ -1,7 +1,7 @@
 {
   "espeak_tag": "1.52.0",
   "espeak_commit": "4870adfa25b1a32b4361592f1be8a40337c58d6c",
-  "data_total_bytes": 421539,
+  "data_total_bytes": 421754,
   "files": [
     {
       "path": "/mem/data/phontab",
@@ -42,9 +42,9 @@
     {
       "path": "/mem/data/pl_dict",
       "source_file": "pl_dict",
-      "size": 28540,
-      "sha256": "9d8c6829c0c1e09b0837d5853d690b53735440f065bb917caa1d828be4d7097e",
-      "dictionary_revision": "private v25, main variant"
+      "size": 28755,
+      "sha256": "353d19e0978e44b564638267d88ddbc9b5a268282b9490b0fa7bcdf00dc47b3f",
+      "dictionary_revision": "private v26, main variant"
     },
     {
       "path": "/mem/data/lang/pl",

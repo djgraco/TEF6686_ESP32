@@ -153,7 +153,7 @@ This program is distributed in the hope that it will be useful, but WITHOUT ANY 
 [!["Buy Me A Coffee"](https://www.buymeacoffee.com/assets/img/custom_images/orange_img.png)](https://www.buymeacoffee.com/pe5pvb)
 
 
-## Polish dictionary v25
+## Polish dictionary v26
 
 DJ Graco’s Polish dictionary sources are [in the repository](tools/speech-data/dictsource).
 The voice data in this branch uses eSpeak NG 1.52.0 and the reduced phoneme tables
