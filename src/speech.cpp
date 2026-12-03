@@ -41,8 +41,8 @@ static const uint32_t RATE = 11025;   // samples per second to the TEF
 static const int32_t PEAK = 24000;    // offset peak (owner's choice in the DP-666 tests)
 
 static bool enabled = true;
-static constexpr const char *englishVoices[] = {"en", "en+max"};
-static constexpr const char *polishVoices[] = {"pl", "pl+max", "pl+sandro"};
+static constexpr const char *englishVoices[] = {"en", "en+f2", "en+max", "en+rob", "en+robert"};
+static constexpr const char *polishVoices[] = {"pl", "pl+f2", "pl+max", "pl+rob", "pl+robert", "pl+sandro"};
 static bool wantPolish = true;
 static SpeechVariant englishVariant = SPEECH_VOICE_MAX, polishVariant = SPEECH_VOICE_SANDRO;
 static std::atomic<const char *> wantedVoice{polishVoices[SPEECH_VOICE_SANDRO]};

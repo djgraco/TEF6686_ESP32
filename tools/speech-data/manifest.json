@@ -1,7 +1,7 @@
 {
   "espeak_tag": "1.52.0",
   "espeak_commit": "4870adfa25b1a32b4361592f1be8a40337c58d6c",
-  "data_total_bytes": 421754,
+  "data_total_bytes": 422650,
   "files": [
     {
       "path": "/mem/data/phontab",
@@ -57,6 +57,24 @@
       "source_file": "voices/!v/max",
       "size": 225,
       "sha256": "c88f70a60a19e76a6774dfbd7664be639b9aa8aa587c680834c305ffa434aaaf"
+    },
+    {
+      "path": "/mem/data/voices/!v/f2",
+      "source_file": "voices/!v/f2",
+      "size": 357,
+      "sha256": "62b17f6c8f94add0310db032f5e463c13510c5ff83ef1f21e8894ccbf00b00e3"
+    },
+    {
+      "path": "/mem/data/voices/!v/rob",
+      "source_file": "voices/!v/rob",
+      "size": 265,
+      "sha256": "fbfffcdb0afb2e3b70f886c02282feae22509d77fe6e7103daf907f7a356595d"
+    },
+    {
+      "path": "/mem/data/voices/!v/robert",
+      "source_file": "voices/!v/robert",
+      "size": 274,
+      "sha256": "72604f85afe5bb52a5ce7e3427b196e1e3e426a14a64e2d93b6617e248a46417"
     },
     {
       "path": "/mem/data/voices/!v/sandro",
