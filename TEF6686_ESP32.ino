@@ -259,7 +259,7 @@ byte freqoldcount;
 byte HighCutLevel;
 byte HighCutOffset;
 #ifdef SPEECH_ENGLISH_ONLY
-byte items[15] = {10, static_cast<byte>(dynamicspi ? 10 : 9), 7, 10, 10, 10, 10, 10, 10, 9, 4, 9, 10, 4, 3};   // AM + noise reduction; Device + Screen reader; Screen reader page
+byte items[15] = {10, static_cast<byte>(dynamicspi ? 10 : 9), 8, 10, 10, 10, 10, 10, 10, 9, 4, 8, 8, 6, 3};   // AM + noise reduction; Audio + Screen reader; Screen reader page
 #else
 byte items[15] = {10, static_cast<byte>(dynamicspi ? 10 : 9), 7, 10, 10, 10, 9, 10, 10, 9, 4, 8, 0, 0, 0};
 #endif

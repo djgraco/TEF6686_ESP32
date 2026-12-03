@@ -362,7 +362,7 @@ static const char* const myLanguage[2][387] PROGMEM = {
     "Screen reader", // 356
     "Screen off", // 357
     "SCREEN READER", // 358
-    "Voice", // 359
+    "Voice settings", // 359
     "English", // 360
     "Polish", // 361
     "Speech detail", // 362
