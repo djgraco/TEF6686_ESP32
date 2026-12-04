@@ -121,15 +121,24 @@ static void ringPush(int16_t s) {
 class TefSink : public Print {
  public:
   TefSink() {
-    const float fc = 4600.0f / 22050.0f;   // 31-tap windowed-sinc low-pass for the 2:1 decimation
+    const float omega = 2 * PI * 250.0f / 22050.0f;
+    const float c = cosf(omega);
+    const float alpha = sinf(omega) / sqrtf(2.0f);
+    const float a0 = 1 + alpha;
+    hpB0 = (1 + c) / (2 * a0);
+    hpA1 = -2 * c / a0;
+    hpA2 = (1 - alpha) / a0;
+
+    const float fc = 4920.0f / 22050.0f;   // 63-tap windowed-sinc low-pass for the 2:1 decimation
     float sum = 0;
-    for (int i = 0; i < TAPS; i++) {
-      float n = i - (TAPS - 1) / 2.0f;
+    for (int i = 0; i <= HALF; i++) {
+      float n = i - HALF;
       float sinc = n == 0 ? 2 * fc : sinf(2 * PI * fc * n) / (PI * n);
-      float win = 0.42f - 0.5f * cosf(2 * PI * i / (TAPS - 1)) + 0.08f * cosf(4 * PI * i / (TAPS - 1));
-      h[i] = sinc * win; sum += h[i];
+      float win = 0.54f - 0.46f * cosf(2 * PI * i / (TAPS - 1));
+      h[i] = sinc * win;
+      sum += (i == HALF ? h[i] : 2 * h[i]);
     }
-    for (int i = 0; i < TAPS; i++) h[i] /= sum;
+    for (float &v : h) v /= sum;
   }
   void reset() { haveLow = false; phase = 0; hpX = hpY = 0; env = 0; for (float &v : hist) v = 0; pos = 0; }
   size_t write(uint8_t b) override { return write(&b, 1); }
@@ -144,20 +153,29 @@ class TefSink : public Print {
   }
 
  private:
-  static const int TAPS = 31;
-  float h[TAPS], hist[TAPS] = {0};
+  static const int TAPS = 63;
+  static const int HALF = TAPS / 2;
+  float h[HALF + 1], hist[TAPS] = {0};
   int pos = 0, phase = 0;
   uint8_t low = 0; bool haveLow = false;
+  float hpB0, hpA1, hpA2;
   float hpX = 0, hpY = 0, env = 0;
 
   void sample(int16_t s) {
-    float x = s;
-    float y = 0.979f * (hpY + x - hpX);   // high-pass about 150 Hz
-    hpX = x; hpY = y;
+    float x = hpB0 * s;
+    float y = x + hpX;   // 250 Hz Butterworth high-pass, 12 dB/oct
+    hpX = hpY - 2 * x - hpA1 * y;
+    hpY = x - hpA2 * y;
     hist[pos] = y; pos = (pos + 1) % TAPS;
     if (++phase & 1) return;               // every second output: 11025/s
     float acc = 0;
-    for (int i = 0, p = pos; i < TAPS; i++, p = (p + 1) % TAPS) acc += h[i] * hist[p];
+    int p = pos, q = pos == 0 ? TAPS - 1 : pos - 1;
+    for (int i = 0; i < HALF; i++) {
+      acc += h[i] * (hist[p] + hist[q]);
+      if (++p == TAPS) p = 0;
+      if (--q < 0) q = TAPS - 1;
+    }
+    acc += h[HALF] * hist[p];
     float a = fabsf(acc);                  // leveller: fast attack, slow release, then a hard ceiling
     env = a > env ? a : env * 0.9995f;
     float gain = PEAK * 0.85f / (env > 1500 ? env : 1500);
