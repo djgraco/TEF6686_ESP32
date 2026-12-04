@@ -1731,6 +1731,34 @@ static void speechReaderLive() {
   speak(v);
 }
 
+static void speechShortcutTones(bool on) {
+  static const uint16_t up[] = {523, 659, 784};
+  static const uint16_t down[] = {784, 659, 523};
+  const uint16_t *notes = on ? up : down;
+  const bool muted = radio.mute;
+  for (byte i = 0; i < 3; i++) {
+    radio.tone(55, -5, notes[i]);
+    radio.setMute();
+    if (i < 2) delay(25);
+  }
+  if (!muted) radio.setUnMute();
+}
+
+static bool speechShortcutPressed() {
+  if (digitalRead(MODEBUTTON) != LOW || digitalRead(BANDBUTTON) != LOW) return false;
+  while (digitalRead(MODEBUTTON) == LOW || digitalRead(BANDBUTTON) == LOW) delay(10);
+  const bool on = !speechEnabled();
+  speechShortcutTones(on);
+  if (!on) speechSayNow(speechTr("Speech off"));
+  speechSetEnabled(on);
+  speechSaveSettings();
+  applyScreenDark();
+  if (speechEnabled()) speak(speechTr("Speech on"));
+  tottimer = screensavertimer = millis();
+  delay(100);
+  return true;
+}
+
 void loop() {
   if (ssbMode && band < BAND_GAP) { ssbMode = 0; amTuneOffset = 0; bfoStop(); radio.setVolume(VolSet); applyAMAudio(); }
   if (ssbMode) bfoStart((uint32_t)frequency_AM * 1000UL + ssbFineHz);   // the carrier on the dial frequency
@@ -2161,6 +2189,8 @@ void loop() {
       if (screensaverset > 0 && !BWtune && !freqkeypadtune && !freqBandPicker && !menu && !screensavertriggered) screensavertimer = millis();
     }
   }
+
+  speechShortcutPressed();
 
   if (digitalRead(BANDBUTTON) == LOW) {
     tottimer = millis();
@@ -2747,7 +2777,10 @@ void BANDBUTTONPress() {
       unsigned long counterold = millis();
       unsigned long counter = millis();
       if (!BWtune && !freqkeypadtune && !freqBandPicker && !menu) {
-        while (digitalRead(BANDBUTTON) == LOW && counter - counterold <= 1000) counter = millis();
+        while (digitalRead(BANDBUTTON) == LOW && counter - counterold <= 1000) {
+          if (digitalRead(MODEBUTTON) == LOW && speechShortcutPressed()) return;
+          counter = millis();
+        }
 
         if (counter - counterold < 1000) {
           if (afscreen || rdsstatscreen) {
@@ -3433,7 +3466,10 @@ void ModeButtonPress() {
         memorystore = false;
         unsigned long counterold = millis();
         unsigned long counter = millis();
-        while (digitalRead(MODEBUTTON) == LOW && counter - counterold <= 1000) counter = millis();
+        while (digitalRead(MODEBUTTON) == LOW && counter - counterold <= 1000) {
+          if (digitalRead(BANDBUTTON) == LOW && speechShortcutPressed()) return;
+          counter = millis();
+        }
 
         if (counter - counterold <= 1000) {
           doTuneMode();
