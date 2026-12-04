@@ -356,13 +356,13 @@ static const char* const myLanguage[2][387] PROGMEM = {
     "ARS display", // 350
     "On + morse", // 351
     "Speech", // 352
-    "Speech rate", // 353
-    "Speech volume", // 354
+    "Rate", // 353
+    "Volume", // 354
     "AM noise reduction", // 355
     "Screen reader", // 356
     "Screen off", // 357
     "SCREEN READER", // 358
-    "Voice settings", // 359
+    "Voice", // 359
     "English", // 360
     "Polish", // 361
     "Speech detail", // 362
@@ -379,11 +379,11 @@ static const char* const myLanguage[2][387] PROGMEM = {
     "Current band", // 373
     "On request", // 374
     "Inflection", // 375
-    "Voice pitch", // 376
+    "Pitch", // 376
     "Read usage hints", // 377
     "Read typed digits", // 378
-    "Speech language", // 379
-    "Voice variant", // 380
+    "Language", // 379
+    "Variant", // 380
     "Default", // 381
     "f2", // 382
     "Max", // 383
