@@ -41,8 +41,8 @@ static const uint32_t RATE = 11025;   // samples per second to the TEF
 static const int32_t PEAK = 24000;    // offset peak (owner's choice in the DP-666 tests)
 
 static bool enabled = true;
-static constexpr const char *englishVoices[] = {"en", "en+f2", "en+max", "en+rob", "en+robert"};
-static constexpr const char *polishVoices[] = {"pl", "pl+f2", "pl+max", "pl+rob", "pl+robert", "pl+sandro"};
+static constexpr const char *englishVoices[] = {"en", "en+f2", "en+max", "en+rob", "en+robert", "en+klatt6"};
+static constexpr const char *polishVoices[] = {"pl", "pl+f2", "pl+max", "pl+rob", "pl+robert", "pl+klatt6", "pl+sandro"};
 static bool wantPolish = true;
 static SpeechVariant englishVariant = SPEECH_VOICE_MAX, polishVariant = SPEECH_VOICE_SANDRO;
 static std::atomic<const char *> wantedVoice{polishVoices[SPEECH_VOICE_SANDRO]};
@@ -314,8 +314,14 @@ static TaskHandle_t synthHandle = nullptr;
 // EEPROM: the bytes of the removed games' scores; values that do not fit mean "default".
 static const int EE_SPEECH_ON = 2303, EE_SPEECH_RATE = 2304, EE_SPEECH_VOLUME = 2306, EE_SPEECH_VOICE = 2309, EE_SPEECH_RATE_IDX = 2315, EE_SPEECH_PITCH = 2316, EE_SPEECH_RANGE = 2317;   // 0x5A = off; rate stored as wpm / 2
 static const int EE_SPEECH_VARIANTS = 2320;
-// Store both preferences in one byte. Older builds leave it erased; keep their original voices in that case.
-static const byte SPEECH_VARIANT_BASE = 0x80;
+// 0xC0..0xFF encode stable IDs, three bits per language. Append new IDs here,
+// independently of the order in the menu.
+static const byte SPEECH_VARIANT_FORMAT = 0xC0;
+static constexpr SpeechVariant storedVoiceIds[] = {
+  SPEECH_VOICE_DEFAULT, SPEECH_VOICE_MAX, SPEECH_VOICE_SANDRO,
+  SPEECH_VOICE_F2, SPEECH_VOICE_ROB, SPEECH_VOICE_ROBERT, SPEECH_VOICE_KLATT6
+};
+static_assert(sizeof(storedVoiceIds) / sizeof(storedVoiceIds[0]) <= 8, "Voice IDs must fit in three bits");
 static const byte ENGLISH_VARIANT_COUNT = sizeof(englishVoices) / sizeof(englishVoices[0]);
 static const byte POLISH_VARIANT_COUNT = sizeof(polishVoices) / sizeof(polishVoices[0]);
 static int savedRate = 200;
@@ -325,6 +331,39 @@ byte speechRateIndex(int wpm) {
   for (byte i = 0; i < SPEECH_RATE_COUNT; i++) if (abs(speechRates[i] - wpm) < abs(speechRates[best] - wpm)) best = i;
   return best;
 }
+static byte storedVoiceId(SpeechVariant variant) {
+  for (byte id = 0; id < sizeof(storedVoiceIds) / sizeof(storedVoiceIds[0]); ++id) {
+    if (storedVoiceIds[id] == variant) return id;
+  }
+  return 0;
+}
+
+static void speechLoadVariants(byte value) {
+  englishVariant = SPEECH_VOICE_MAX;
+  polishVariant = SPEECH_VOICE_SANDRO;
+  if ((value & SPEECH_VARIANT_FORMAT) == SPEECH_VARIANT_FORMAT) {
+    const byte en = value & 7;
+    const byte pl = (value >> 3) & 7;
+    constexpr byte idCount = sizeof(storedVoiceIds) / sizeof(storedVoiceIds[0]);
+    if (en < idCount && storedVoiceIds[en] < ENGLISH_VARIANT_COUNT) englishVariant = storedVoiceIds[en];
+    if (pl < idCount && storedVoiceIds[pl] < POLISH_VARIANT_COUNT) polishVariant = storedVoiceIds[pl];
+  } else if (value >= 0x80 && value <= 0x85) {
+    // Both unversioned builds used these bytes. Prefer the v9 mapping.
+    const byte pair = value - 0x80;
+    englishVariant = storedVoiceIds[pair % 2];
+    polishVariant = storedVoiceIds[pair / 2];
+  } else if (value >= 0x86 && value <= 0x9D) {
+    // The expanded English/Polish menu used five and six options.
+    static constexpr SpeechVariant expandedOrder[] = {
+      SPEECH_VOICE_DEFAULT, SPEECH_VOICE_F2, SPEECH_VOICE_MAX,
+      SPEECH_VOICE_ROB, SPEECH_VOICE_ROBERT, SPEECH_VOICE_SANDRO
+    };
+    const byte pair = value - 0x80;
+    englishVariant = expandedOrder[pair % 5];
+    polishVariant = expandedOrder[pair / 5];
+  }
+}
+
 void speechLoadSettings() {
   enabled = EEPROM.readByte(EE_SPEECH_ON) != 0x5A;
   byte idx = EEPROM.readByte(EE_SPEECH_RATE_IDX);
@@ -339,10 +378,7 @@ void speechLoadSettings() {
   byte pitch = EEPROM.readByte(EE_SPEECH_PITCH), range = EEPROM.readByte(EE_SPEECH_RANGE);
   wantedPitch = savedPitch = pitch >= 0x80 && pitch <= 0x8A ? (pitch - 0x80) * 10 : 50;
   wantedRange = savedRange = range >= 0x80 && range <= 0x8A ? (range - 0x80) * 10 : 100;
-  const byte variants = EEPROM.readByte(EE_SPEECH_VARIANTS) - SPEECH_VARIANT_BASE;
-  const bool haveVariants = variants < ENGLISH_VARIANT_COUNT * POLISH_VARIANT_COUNT;
-  englishVariant = haveVariants ? static_cast<SpeechVariant>(variants % ENGLISH_VARIANT_COUNT) : SPEECH_VOICE_MAX;
-  polishVariant = haveVariants ? static_cast<SpeechVariant>(variants / ENGLISH_VARIANT_COUNT) : SPEECH_VOICE_SANDRO;
+  speechLoadVariants(EEPROM.readByte(EE_SPEECH_VARIANTS));
   speechSetPolish(EEPROM.readByte(EE_SPEECH_VOICE) != 0x45);
 }
 void speechSaveSettings() {
@@ -352,12 +388,16 @@ void speechSaveSettings() {
   EEPROM.writeByte(EE_SPEECH_RATE_IDX, speechRateIndex(savedRate));
   EEPROM.writeByte(EE_SPEECH_VOLUME, volumePct);
   EEPROM.writeByte(EE_SPEECH_VOICE, wantPolish ? 0x50 : 0x45);
-  EEPROM.writeByte(EE_SPEECH_VARIANTS, SPEECH_VARIANT_BASE + polishVariant * ENGLISH_VARIANT_COUNT + englishVariant);
+  EEPROM.writeByte(EE_SPEECH_VARIANTS, SPEECH_VARIANT_FORMAT | (storedVoiceId(polishVariant) << 3) | storedVoiceId(englishVariant));
   savedVolume = volumePct;
   EEPROM.writeByte(EE_SPEECH_PITCH, 0x80 + wantedPitch / 10);
   EEPROM.writeByte(EE_SPEECH_RANGE, 0x80 + wantedRange / 10);
   savedPitch = wantedPitch;
   savedRange = wantedRange;
+  EEPROM.commit();
+}
+void speechSaveEnabled() {
+  EEPROM.writeByte(EE_SPEECH_ON, enabled ? 0xA5 : 0x5A);
   EEPROM.commit();
 }
 int speechSavedRate() { return savedRate; }

@@ -1751,12 +1751,22 @@ static bool speechShortcutPressed() {
   speechShortcutTones(on);
   if (!on) speechSayNow(speechTr("Speech off"));
   speechSetEnabled(on);
-  speechSaveSettings();
+  speechSaveEnabled();
   applyScreenDark();
   if (speechEnabled()) speak(speechTr("Speech on"));
   tottimer = screensavertimer = millis();
   delay(100);
   return true;
+}
+
+static bool waitForMenuSpeechShortcut(byte firstButton) {
+  const uint32_t started = millis();
+  // Menu handlers act immediately. Let the second button join a held press.
+  do {
+    if (speechShortcutPressed()) return true;
+    delay(5);
+  } while (digitalRead(firstButton) == LOW && millis() - started < 250);
+  return false;
 }
 
 void loop() {
@@ -2752,6 +2762,7 @@ void ToggleBand(byte nowBand) {
 }
 
 void BANDBUTTONPress() {
+  if (menu && digitalRead(BANDBUTTON) == LOW && waitForMenuSpeechShortcut(BANDBUTTON)) return;
   morseStop();
   if (seek) radio.setUnMute();
   seek = false;
@@ -3404,6 +3415,7 @@ void doStereoToggle() {
 }
 
 void ModeButtonPress() {
+  if (menu && digitalRead(MODEBUTTON) == LOW && waitForMenuSpeechShortcut(MODEBUTTON)) return;
   morseStop();
 #ifndef SPEECH_NO_GAMES
   // Held for three seconds in the menu: the games. A shorter press does what it did, on release.

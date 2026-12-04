@@ -1,7 +1,7 @@
 #ifndef LANGUAGE_H
 #define LANGUAGE_H
 // Compact English / Polish menu data, original EEPROM language codes 0 and 2.
-static const char* const myLanguage[2][387] PROGMEM = {
+static const char* const myLanguage[2][388] PROGMEM = {
   {
     "English", // 0
     "Rotary direction changed", // 1
@@ -389,7 +389,8 @@ static const char* const myLanguage[2][387] PROGMEM = {
     "Max", // 383
     "rob", // 384
     "robert", // 385
-    "Sandro", // 386
+    "Klatt6", // 386
+    "Sandro", // 387
   },
   {
     "Polski", // 0
@@ -745,8 +746,8 @@ static const char* const myLanguage[2][387] PROGMEM = {
     "ARS display", // 350
     "Włącz. + morse", // 351
     "Mowa", // 352
-    "Prędkość mowy", // 353
-    "Głośność mowy", // 354
+    "Prędkość", // 353
+    "Głośność", // 354
     "Redukcja zakłóceń AM", // 355
     "Czytnik ekranu", // 356
     "Wygaszanie ekranu", // 357
@@ -767,18 +768,19 @@ static const char* const myLanguage[2][387] PROGMEM = {
     "Strojenie klawiaturą", // 372
     "Bieżące pasmo", // 373
     "Na żądanie", // 374
-    "Intonacja", // 375
-    "Wysokość głosu", // 376
+    "Modulacja", // 375
+    "Wysokość", // 376
     "Odczytuj wskazówki użytkowania", // 377
     "Odczytuj wpisywane cyfry", // 378
-    "Język mowy", // 379
-    "Wariant głosu", // 380
+    "Język", // 379
+    "Wariant", // 380
     "Domyślny", // 381
     "f2", // 382
     "Max", // 383
     "rob", // 384
     "robert", // 385
-    "Sandro", // 386
+    "Klatt6", // 386
+    "Sandro", // 387
   },
 };
 #endif

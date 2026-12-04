@@ -57,7 +57,7 @@ script source has the same partition layout.
 
 ## Accessibility features
 
-- **Voice**: eSpeak NG, with separate speech language and voice variant settings. Polish has Default, f2, Max, rob, robert and Sandro. English has Default, f2, Max, rob and robert. Each language remembers its variant. Menus are available in Polish and English.
+- **Voice**: eSpeak NG, with separate speech language and voice variant settings. Polish has Default, f2, Max, rob, robert, Klatt6 and Sandro. English has Default, f2, Max, rob, robert and Klatt6. Each language remembers its variant. Menus are available in Polish and English.
 - **Everything is spoken**: frequency, band, mode, bandwidth, step, stereo, signal, menus with
   "N of M" position and current value, buttons, the frequency keypad, the band picker and warnings.
 - **RDS**: station name (PS) and programme type after tuning, radio text (manual or automatic),

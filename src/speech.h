@@ -38,7 +38,7 @@ int speechPitch();
 void speechSetRange(int value);
 int speechRange();
 void speechRestoreProsody();
-enum SpeechVariant : byte { SPEECH_VOICE_DEFAULT, SPEECH_VOICE_F2, SPEECH_VOICE_MAX, SPEECH_VOICE_ROB, SPEECH_VOICE_ROBERT, SPEECH_VOICE_SANDRO };
+enum SpeechVariant : byte { SPEECH_VOICE_DEFAULT, SPEECH_VOICE_F2, SPEECH_VOICE_MAX, SPEECH_VOICE_ROB, SPEECH_VOICE_ROBERT, SPEECH_VOICE_KLATT6, SPEECH_VOICE_SANDRO };
 void speechSetPolish(bool pl);
 bool speechPolish();
 void speechSetVariant(SpeechVariant variant);
@@ -55,6 +55,7 @@ static const byte SPEECH_RATE_COUNT = sizeof(speechRates) / sizeof(speechRates[0
 byte speechRateIndex(int wpm);
 void speechLoadSettings();       // at start-up, after EEPROM.begin()
 void speechSaveSettings();
+void speechSaveEnabled();
 int speechSavedRate();
 
 // Called while speaking, about every 10 ms: true stops the voice (knob turned, button pressed).
