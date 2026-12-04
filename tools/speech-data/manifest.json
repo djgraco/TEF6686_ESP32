@@ -1,7 +1,7 @@
 {
   "espeak_tag": "1.52.0",
   "espeak_commit": "4870adfa25b1a32b4361592f1be8a40337c58d6c",
-  "data_total_bytes": 422689,
+  "data_total_bytes": 422650,
   "files": [
     {
       "path": "/mem/data/phontab",
@@ -75,12 +75,6 @@
       "source_file": "voices/!v/robert",
       "size": 274,
       "sha256": "72604f85afe5bb52a5ce7e3427b196e1e3e426a14a64e2d93b6617e248a46417"
-    },
-    {
-      "path": "/mem/data/voices/!v/klatt6",
-      "source_file": "voices/!v/klatt6",
-      "size": 39,
-      "sha256": "7d3930cd97ef7a0732f2e19f53f84e480f2d441d263390647b92bb0b4c645d05"
     },
     {
       "path": "/mem/data/voices/!v/sandro",

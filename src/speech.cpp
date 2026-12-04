@@ -41,8 +41,8 @@ static const uint32_t RATE = 11025;   // samples per second to the TEF
 static const int32_t PEAK = 24000;    // offset peak (owner's choice in the DP-666 tests)
 
 static bool enabled = true;
-static constexpr const char *englishVoices[] = {"en", "en+f2", "en+max", "en+rob", "en+robert", "en+klatt6"};
-static constexpr const char *polishVoices[] = {"pl", "pl+f2", "pl+max", "pl+rob", "pl+robert", "pl+klatt6", "pl+sandro"};
+static constexpr const char *englishVoices[] = {"en", "en+f2", "en+max", "en+rob", "en+robert"};
+static constexpr const char *polishVoices[] = {"pl", "pl+f2", "pl+max", "pl+rob", "pl+robert", "pl+sandro"};
 static bool wantPolish = true;
 static SpeechVariant englishVariant = SPEECH_VOICE_MAX, polishVariant = SPEECH_VOICE_SANDRO;
 static std::atomic<const char *> wantedVoice{polishVoices[SPEECH_VOICE_SANDRO]};
@@ -319,7 +319,7 @@ static const int EE_SPEECH_VARIANTS = 2320;
 static const byte SPEECH_VARIANT_FORMAT = 0xC0;
 static constexpr SpeechVariant storedVoiceIds[] = {
   SPEECH_VOICE_DEFAULT, SPEECH_VOICE_MAX, SPEECH_VOICE_SANDRO,
-  SPEECH_VOICE_F2, SPEECH_VOICE_ROB, SPEECH_VOICE_ROBERT, SPEECH_VOICE_KLATT6
+  SPEECH_VOICE_F2, SPEECH_VOICE_ROB, SPEECH_VOICE_ROBERT
 };
 static_assert(sizeof(storedVoiceIds) / sizeof(storedVoiceIds[0]) <= 8, "Voice IDs must fit in three bits");
 static const byte ENGLISH_VARIANT_COUNT = sizeof(englishVoices) / sizeof(englishVoices[0]);

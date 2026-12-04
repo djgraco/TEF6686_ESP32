@@ -218,11 +218,6 @@
 #define USE_CPP_API 1
 #endif
 
-// Enable the Klatt synthesizer for voice variants such as Klatt6.
-#ifndef USE_KLATT
-#  define USE_KLATT 1
-#endif
-
 // Defines the default data path
 #ifndef PATH_ESPEAK_DATA
 #  define PATH_ESPEAK_DATA  "/mem/data"

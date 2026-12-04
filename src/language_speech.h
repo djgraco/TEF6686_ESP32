@@ -1,7 +1,7 @@
 #ifndef LANGUAGE_H
 #define LANGUAGE_H
 // Compact English / Polish menu data, original EEPROM language codes 0 and 2.
-static const char* const myLanguage[2][388] PROGMEM = {
+static const char* const myLanguage[2][387] PROGMEM = {
   {
     "English", // 0
     "Rotary direction changed", // 1
@@ -389,8 +389,7 @@ static const char* const myLanguage[2][388] PROGMEM = {
     "Max", // 383
     "rob", // 384
     "robert", // 385
-    "Klatt6", // 386
-    "Sandro", // 387
+    "Sandro", // 386
   },
   {
     "Polski", // 0
@@ -779,8 +778,7 @@ static const char* const myLanguage[2][388] PROGMEM = {
     "Max", // 383
     "rob", // 384
     "robert", // 385
-    "Klatt6", // 386
-    "Sandro", // 387
+    "Sandro", // 386
   },
 };
 #endif
