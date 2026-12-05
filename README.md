@@ -10,6 +10,10 @@ Speech comes out of the **radio's own speaker**: no cables, no phone, no extra h
 the voice with [eSpeak NG](https://github.com/espeak-ng/espeak-ng) and plays it through the TEF6686's
 built-in wave generator.
 
+The firmware selects the speech generator mode using the tuner identified at
+startup. TEF6687 uses an active generator for offset playback. TEF6686 keeps the
+original generator mode. Both play speech at 11,025 samples per second.
+
 The `tefaccessible` branch adds Polish speech and menus to the DP-666 screen reader developed in
 [vytska69/TEF6686_ESP32](https://github.com/vytska69/TEF6686_ESP32/tree/dp666-speech).
 It starts from commit `996c4d3` of that branch.

@@ -33,6 +33,8 @@ static const unsigned char clock_9216[]  PROGMEM = {0x00, 0x8C, 0xA0, 0x00, 0x00
 static const unsigned char clock_12000[] PROGMEM = {0x00, 0xB7, 0x1B, 0x00, 0x00, 0x00};
 static const unsigned char clock_55000[] PROGMEM = {0x03, 0x4E, 0x5A, 0xAE, 0x00, 0x01};
 
+uint8_t Tuner_GetAddress() { return tefAddress; }
+
 bool Tuner_WriteBuffer(unsigned char *buf, uint16_t len) {
   Wire.beginTransmission(tefAddress);
   Wire.write(buf, len);

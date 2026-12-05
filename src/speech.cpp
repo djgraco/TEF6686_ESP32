@@ -28,6 +28,7 @@ const char *speechTr(const char *english) {
 #include "libespeak-ng/mem_alloc.h"
 #include "speech_data.h"
 #include "TEF668X.h"
+#include "Tuner_Interface.h"
 
 extern TEF6686 radio;
 
@@ -36,7 +37,6 @@ void (*speechBeforePlay)() = nullptr;
 void (*speechAfterPlay)() = nullptr;
 void (*speechMidPlay)() = nullptr;
 
-static const uint8_t TEF_ADDR = 0x64;
 static const uint32_t RATE = 11025;   // samples per second to the TEF
 static const int32_t PEAK = 24000;    // offset peak (owner's choice in the DP-666 tests)
 
@@ -55,24 +55,37 @@ static int appliedPitch = -1, appliedRange = -1;
 static int savedPitch = 50, savedRange = 100;
 
 // ---- TEF wave generator -----------------------------------------------------------------------------------------
-static void fillCmd(uint8_t *b, int16_t mode, int16_t offset, int16_t amp = -600, int16_t f = 20) {
-  const int16_t v[6] = {mode, offset, amp, f, amp, f};
+struct WaveGenSignal {
+  int16_t mode, amplitude, frequency;
+};
+
+struct SpeechWaveGenProfile {
+  WaveGenSignal playback, idle;
+};
+
+static constexpr SpeechWaveGenProfile standardSpeechWaveGen{{0, -600, 20}, {0, 0, 0}};
+// The TEF6687 Mini needs an active wave generator for offset playback.
+// Keep its sine at low level and below the speech passband.
+static constexpr SpeechWaveGenProfile tef6687SpeechWaveGen{{5, -300, 20}, {0, -300, 20}};
+static const SpeechWaveGenProfile *speechWaveGen = &standardSpeechWaveGen;
+
+static void fillCmd(uint8_t *b, int16_t offset, const WaveGenSignal &signal) {
+  const int16_t v[6] = {signal.mode, offset, signal.amplitude, signal.frequency, signal.amplitude, signal.frequency};
   b[0] = TEF_AUDIO; b[1] = Cmd_Set_WaveGen; b[2] = 1;
   for (int i = 0; i < 6; i++) { b[3 + 2 * i] = (uint8_t)(v[i] >> 8); b[4 + 2 * i] = (uint8_t)v[i]; }
 }
 
 static uint8_t wireWrite(const uint8_t *b, uint8_t len) {
-  Wire.beginTransmission(TEF_ADDR);
+  Wire.beginTransmission(Tuner_GetAddress());
   Wire.write(b, len);
   return Wire.endTransmission();
 }
 
 static int16_t lastSample = 0;
 
-static bool fastWrite(const uint8_t *b, uint8_t len) {
+static bool fastWrite(uint8_t addr, const uint8_t *b, uint8_t len) {
   i2c_dev_t *hw = &I2C0;
   i2c_ll_txfifo_rst(hw);
-  uint8_t addr = TEF_ADDR << 1;
   i2c_ll_write_txfifo(hw, &addr, 1);
   i2c_ll_write_txfifo(hw, b, len);
   i2c_ll_hw_cmd_t c0 = {}, c1 = {}, c2 = {};
@@ -427,8 +440,9 @@ byte speechVolumeIndex(int p) {
   return best;
 }
 
-void speechBegin() {
+void speechBegin(bool tef6687) {
   if (textQueue) return;
+  speechWaveGen = tef6687 ? &tef6687SpeechWaveGen : &standardSpeechWaveGen;
   DBG("[speech] begin: free heap %u, largest block %u\n", ESP.getFreeHeap(), heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
   textQueue = xQueueCreate(1, sizeof(SpeechText));
   static StackType_t stack[STACK_BYTES];  // reserved up front: the heap is fragmented once the display is running
@@ -451,7 +465,7 @@ void speechBusResume() {
   if (!playing) return;
   uint8_t b[15];
   Wire.setClock(1000000);
-  fillCmd(b, 0, lastSample);
+  fillCmd(b, lastSample, speechWaveGen->playback);
   wireWrite(b, 15);                        // programs the 1 MHz timing again, holding the current sample
   savedIntEna = I2C0.int_ena.val;
   I2C0.int_ena.val = 0;
@@ -471,14 +485,15 @@ void speechService() {
   uint8_t b[15];
   if (speechBeforePlay) speechBeforePlay();
   Wire.setClock(1000000);
-  fillCmd(b, 0, 0);
-  wireWrite(b, 15);                        // programs the 1 MHz timing; mode 0, offset 0
+  fillCmd(b, 0, speechWaveGen->playback);
+  wireWrite(b, 15);                        // programs the 1 MHz timing
   if (wasMuted) devTEF_Audio_Set_Mute(0);
   setInput(240);                           // wave generator to the audio output: the radio pauses
   playing = true;
 
   savedIntEna = I2C0.int_ena.val;
   I2C0.int_ena.val = 0;                    // the I2C driver's interrupts stay out of our transfers
+  const uint8_t writeAddress = Tuner_GetAddress() << 1;
   const uint32_t period = getCpuFrequencyMhz() * 1000000UL / RATE;
   uint32_t next = esp_cpu_get_cycle_count(), n = 0;
   const uint32_t myId = wantId;
@@ -489,7 +504,7 @@ void speechService() {
     else if (!(synthBusy && renderWanted())) break;
     b[5] = (uint8_t)(s >> 8); b[6] = (uint8_t)s;
     lastSample = s;
-    if (!fastWrite(b, 7)) fastWrite(b, 7);
+    if (!fastWrite(writeAddress, b, 7)) fastWrite(writeAddress, b, 7);
     if ((++n & 127) == 0 && speechAbortCheck && speechAbortCheck()) { DBG("[speech] stopped by knob/button after %lu samples\n", (unsigned long)n); speechStop(); break; }
     if (speechMidPlay && n % 441 == 0) {           // ~40 ms: let the radio read RDS (the TEF keeps only the last group)
       I2C0.int_clr.val = 0xffffffff;
@@ -508,7 +523,7 @@ void speechService() {
   lastSample = 0;
 
   b[5] = b[6] = 0; wireWrite(b, 15);
-  fillCmd(b, 0, 0, 0, 0); wireWrite(b, 15);
+  fillCmd(b, 0, speechWaveGen->idle); wireWrite(b, 15);
   setInput(0);                             // back to the radio
   if (wasMuted) devTEF_Audio_Set_Mute(1);
   Wire.setClock(400000);

@@ -1195,7 +1195,7 @@ void setup() {
     radio.readRDS(showrdserrors);
     Data_Accelerator = fast;
   };
-  speechBegin();                     // built-in voice
+  speechBegin(chipmodel == 1);         // TEF6687 uses the active wave generator for speech
   applyScreenDark();                 // screen reader: panel and backlight off (setting) (eSpeak NG through the TEF wave generator)
   speechAbortCheck = [] {               // any control stops the voice; the loop then does what was asked
     if (rotary != 0 || digitalRead(ROTARY_BUTTON) == LOW || digitalRead(MODEBUTTON) == LOW ||
