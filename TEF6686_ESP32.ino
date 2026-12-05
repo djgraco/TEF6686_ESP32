@@ -1539,6 +1539,10 @@ static String speechSpell(const char *code) {   // "D3C4" -> "D 3 C 4"
   for (const char *p = code; *p; p++) { if (*p != ' ') { if (o.length()) o += ' '; o += *p; } }
   return o;
 }
+static String speechPIText() {
+  String pi = radio.rds.picode; pi.trim();
+  return pi.length() >= 4 && pi.indexOf('?') < 0 ? speechSpell(pi.c_str()) : String(speechTr("none"));
+}
 static String speechSignalText() {
   int v = SStatus;                     // as on the display: dBuV, dBf or dBm
   if (unit == 1) v = ((SStatus * 100) + 10875) / 100;
@@ -1621,24 +1625,24 @@ struct SpeechItem { const char *name; String (*value)(); bool rdsOnly; };
 static const SpeechItem speechMainItems[] = {
   {"Frequency", []() -> String {
     return String(speechBandName(band)) + ", " + speechFrequencyText(); }, false},
-  {"Station", []() -> String { return speechOr(radio.rds.stationName, speechTr("no name")); }, true},
-  {"Radio text", []() -> String { String t = radio.rds.stationText + " " + radio.rds.stationText32; return speechOr(t, speechTr("none")); }, true},
   {"Signal", []() -> String { return speechSignalText(); }, false},
-  {"Stereo", []() -> String { return String(!StereoToggle ? speechTr("mono forced") : Stereostatus ? "stereo" : "mono"); }, true},
+  {"Reception", []() -> String { return String(!StereoToggle ? speechTr("mono forced") : Stereostatus ? "stereo" : "mono"); }, true},
+  {"P I", []() -> String { return speechPIText(); }, true},
+  {"PS", []() -> String { return speechOr(radio.rds.stationName, speechTr("none")); }, true},
+  {"Radio text", []() -> String { String t = radio.rds.stationText + " " + radio.rds.stationText32; return speechOr(t, speechTr("none")); }, true},
   {"Program type", []() -> String { return speechOr(String(radio.rds.region == 0 && radio.rds.stationTypeCode < 32 ? textUI(228 + radio.rds.stationTypeCode) : radio.rds.stationType), speechTr("none")); }, true},
-  {"P I", []() -> String { return radio.rds.picode[0] ? speechSpell(radio.rds.picode) : String(speechTr("none")); }, true},
   {"Traffic", []() -> String { return String(radio.rds.hasTP ? "T P" : speechTr("no T P")) + (radio.rds.hasTA ? speechTr(", announcement") : ""); }, true},
-  {"Bandwidth", []() -> String { return String(BW) + speechTr(" kilohertz") + (ssbMode == 1 ? ", L S B" : ssbMode == 2 ? ", U S B" : BWset == 0 ? speechTr(", auto") : ""); }, false},
-  {"Squelch", []() -> String { return usesquelch ? String(SquelchShow) : String(speechTr("off")); }, false},
-  {"Clock", []() -> String { return speechClockText(); }, false},
-  {"Battery", []() -> String { return speechBatteryText(); }, false},
-  {"Mode", []() -> String { return speechModeText(); }, false},
   {"Country", []() -> String { return speechOr(radio.rds.ECCtext, speechTr("unknown")); }, true},
+  {"R D S quality", []() -> String { return speechRdsQualityText(); }, true},
   {"Modulation", []() -> String { return String(MStatus) + speechTr(" percent"); }, true},
   {"Multipath and noise", []() -> String { return band < BAND_GAP ? speechTr("multipath ") + String(constrain(map(MP, 0, 1000, 0, 99), 0, 99)) + speechTr(", noise ") + String(constrain(map(US, 0, 1000, 0, 99), 0, 99)) : String(speechTr("not on A M")); }, false},
   {"Offset", []() -> String { return String(OStatus < 0 ? speechTr("minus ") : "") + String(abs(OStatus) / 10) + "." + String(abs(OStatus) % 10) + speechTr(" kilohertz"); }, false},
+  {"Bandwidth", []() -> String { return String(BW) + speechTr(" kilohertz") + (ssbMode == 1 ? ", L S B" : ssbMode == 2 ? ", U S B" : BWset == 0 ? speechTr(", auto") : ""); }, false},
+  {"Squelch", []() -> String { return usesquelch ? String(SquelchShow) : String(speechTr("off")); }, false},
   {"Filters", []() -> String { return speechFiltersText(); }, false},
-  {"R D S quality", []() -> String { return speechRdsQualityText(); }, true},
+  {"Mode", []() -> String { return speechModeText(); }, false},
+  {"Clock", []() -> String { return speechClockText(); }, false},
+  {"Battery", []() -> String { return speechBatteryText(); }, false},
 };
 static const SpeechItem speechAdvancedItems[] = {
   {"Station", []() -> String { return speechOr(radio.rds.stationName, speechTr("no name")); }, true},
@@ -1646,7 +1650,7 @@ static const SpeechItem speechAdvancedItems[] = {
   {"Program type name", []() -> String { return speechOr(radio.rds.PTYN, speechTr("none")); }, true},
   {"Radio text", []() -> String { String t = radio.rds.stationText + " " + radio.rds.stationText32; return speechOr(t, speechTr("none")); }, true},
   {"Radio text plus", []() -> String { return speechRTPlusText(); }, true},
-  {"P I", []() -> String { return radio.rds.picode[0] ? speechSpell(radio.rds.picode) : String(speechTr("none")); }, true},
+  {"P I", []() -> String { return speechPIText(); }, true},
   {"Program type", []() -> String { return speechOr(String(radio.rds.region == 0 && radio.rds.stationTypeCode < 32 ? textUI(228 + radio.rds.stationTypeCode) : radio.rds.stationType), speechTr("none")); }, true},
   {"Decoder flags", []() -> String { return String(radio.rds.hasStereo ? "stereo" : "mono") + (radio.rds.hasArtificialhead ? speechTr(", artificial head") : "") + (radio.rds.hasCompressed ? speechTr(", compressed") : "") + (radio.rds.hasDynamicPTY ? speechTr(", dynamic program type") : ""); }, true},
   {"T M C", []() -> String { return radio.rds.hasTMC ? String(speechTr("present")) : String(speechTr("none")); }, true},
@@ -1672,7 +1676,7 @@ static const SpeechItem speechAFItems[] = {
 static const SpeechItem speechStatsItems[] = {
   {"R D S quality", []() -> String { return speechRdsQualityText(); }, true},
   {"Station", []() -> String { return speechOr(radio.rds.stationName, speechTr("no name")); }, true},
-  {"P I", []() -> String { return radio.rds.picode[0] ? speechSpell(radio.rds.picode) : String(speechTr("none")); }, true},
+  {"P I", []() -> String { return speechPIText(); }, true},
   {"Program type", []() -> String { return speechOr(String(radio.rds.region == 0 && radio.rds.stationTypeCode < 32 ? textUI(228 + radio.rds.stationTypeCode) : radio.rds.stationType), speechTr("none")); }, true},
   {"Signal", []() -> String { return speechSignalText(); }, false},
 };
