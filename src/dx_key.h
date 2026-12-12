@@ -8,8 +8,7 @@ class DXKeyReader {
   enum class Context : uint8_t { Disabled, Backspace, Reader };
   static constexpr int NONE = -1, BACKSPACE = 125, SUMMARY = 126, NEXT = 127;
 
-  int poll(uint16_t raw, Context context, uint32_t now) {
-    const bool down = (raw & 0x0004) == 0;
+  int poll(bool down, Context context, uint32_t now) {
     if (context != armed) armed = Context::Disabled;
     if (down != lastDown) { lastDown = down; changedAt = now; }
     const uint32_t debounce = (context == Context::Reader || armed == Context::Reader) ? 50 : 20;

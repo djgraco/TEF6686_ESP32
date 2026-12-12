@@ -23,7 +23,6 @@ static const SpeechTranslation speechTranslations[] = {
   {" percent, ", " procent, "},
   {" volt", " wolta"},
   {" words per minute", " słów na minutę"},
-  {", 1 of ", ", 1 z "},
   {", announcement", ", komunikat drogowy"},
   {", artificial head", ", sztuczna głowa"},
   {", auto", ", automatycznie"},

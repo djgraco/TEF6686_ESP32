@@ -23,7 +23,7 @@ using fs::FS;
 #include "src/FONT16.h"
 #endif
 #include "src/speech.h"
-#include "src/dx_key.h"
+#include "src/dp666_keypad.h"
 #include "driver/gpio.h"
 #include "rom/gpio.h"
 #include "soc/gpio_sig_map.h"
@@ -509,6 +509,7 @@ unsigned long flashingtimer;
 unsigned long keypadtimer;
 unsigned long keypadpolltimer;
 bool keypadpresent;
+static DP666Keypad keypad;
 unsigned long lastTouchTime = 0;
 unsigned long lowsignaltimer;
 unsigned long ModulationpreviousMillis;
@@ -681,6 +682,19 @@ void applyRadioSettings() {
 }
 
 static bool speechToggledAtBoot = false;
+
+static bool readKeypadInputs(uint16_t &raw) {
+  Wire.beginTransmission(0x20);
+  Wire.write(0x00);
+  if (Wire.endTransmission() != 0) return false;
+  if (Wire.requestFrom(0x20, 2) != 2 || Wire.available() != 2) {
+    while (Wire.available()) Wire.read();
+    return false;
+  }
+  raw = static_cast<uint16_t>(Wire.read());
+  raw |= static_cast<uint16_t>(Wire.read()) << 8;
+  return true;
+}
 
 void setup() {
   speechReserve();
@@ -1138,13 +1152,10 @@ void setup() {
   Wire.write(0xFF);
   keypadpresent = (Wire.endTransmission() == 0);
   if (keypadpresent) {
-    // Let the inputs settle, then discard one sample. The read also clears a pending INT.
+    // Sample the settled lines at startup. The read also clears a pending INT.
     delay(50);
-    Wire.beginTransmission(0x20);
-    Wire.write(0x00);
-    Wire.endTransmission();
-    Wire.requestFrom(0x20, 2);
-    while (Wire.available()) Wire.read();
+    uint16_t raw;
+    if (readKeypadInputs(raw)) keypad.learnIdle(raw);
   }
 
   // Detect and read RX8010SJ RTC if present
@@ -1205,12 +1216,10 @@ void setup() {
     if (!keypadpresent || digitalRead(EXT_IRQ) == HIGH) return false;
     // The keypad signals presses and releases alike: read it, and stop only for a key that is down.
     speechBusRelease();
-    uint16_t raw = 0xFFFF;
-    Wire.beginTransmission(0x20);
-    Wire.write(0x00);
-    if (Wire.endTransmission() == 0 && Wire.requestFrom(0x20, 2) == 2) { raw = Wire.read(); raw |= Wire.read() << 8; }
+    uint16_t raw;
+    const bool read = readKeypadInputs(raw);
     speechBusResume();
-    return ((~raw) & 0x0FFF) != 0;
+    return read && keypad.anyPressed(raw);
   };
   if (speechToggledAtBoot && !speechEnabled()) cueOnOff(false);          // off: a falling beep instead of words
   String earlySpeech = speechTakeEarly();
@@ -6551,11 +6560,6 @@ void Touch_IRQ_Handler() {
   touch_detect = true;
 }
 
-byte numval[16] = {
-  2, 3, 127, 5, 6, 0, 9, 13, 8, 7, 4, 1, 0, 0, 0, 0
-};
-
-static DXKeyReader dxKeys;
 static bool DirectFrequencyEntryActive() {
   return !frontPanelLocked && freq_in > 0 && tunemode != TUNE_MEM && !memorystore && !scandxmode &&
          (!screenmute || speechEnabled()) && !screensavertriggered && !batteryWarningActive &&
@@ -6568,103 +6572,23 @@ static bool DXReaderActive() {
 }
 
 int GetNum(void) {
-  // DP-666 keypad on a PCA9555: 12 active-low keys. DX/P2 has its own
-  // debounced context handler; P12..P15 are not connected and never count.
-  const uint16_t usable = 0x0FFB;
-  static int heldNum = -1;
-  static bool firstRead = true;
-  static uint16_t stuckMask = 0;          // pins ignored until seen high again
-  static uint16_t lastLow = 0;            // previous sample, for confirmation
-  static unsigned long lowSince[16];      // when each pin went low, 0 = high
-
-  Wire.beginTransmission(0x20);
-  Wire.write(0x00);
-  Wire.endTransmission();
-  Wire.requestFrom(0x20, 2);
-  if (Wire.available() != 2) {
-    while (Wire.available()) Wire.read();
-    dxKeys.cancel();
-    return -1;
+  uint16_t raw;
+  if (!readKeypadInputs(raw)) {
+    keypad.cancelSample();
+    return DXKeyReader::NONE;
   }
-  uint16_t raw = Wire.read() & 0xFF;
-  raw |= (Wire.read() & 0xFF) << 8;
-  uint16_t low = (~raw) & usable;         // pressed pins
   DXKeyReader::Context dxContext = DXKeyReader::Context::Disabled;
-  if (!(low & ~stuckMask) && heldNum == -1) {
-    if (DirectFrequencyEntryActive()) dxContext = DXKeyReader::Context::Backspace;
-    else if (DXReaderActive()) dxContext = DXKeyReader::Context::Reader;
-  }
-  const int dxEvent = dxKeys.poll(raw, dxContext, uint32_t(millis()));
-
-
-  if (dxEvent != DXKeyReader::NONE) { keypadtimer = millis(); return dxEvent; }
-
-  if (firstRead) {
-    // A pin that is already low at boot is not a key press; ignore it until it releases.
-    firstRead = false;
-    stuckMask = low;
-    lastLow = low;
-    return -1;
-  }
-
-  unsigned long now = millis();
-  if (now == 0) now = 1;
-  for (byte b = 0; b < 16; b++) {
-    uint16_t bit = 1 << b;
-    if (!(usable & bit)) continue;
-    if (low & bit) {
-      if (lowSince[b] == 0) lowSince[b] = now;
-      else if (now - lowSince[b] > 2000) stuckMask |= bit;   // held or stuck: stop counting it
-    } else {
-      lowSince[b] = 0;
-      stuckMask &= ~bit;                                      // released: usable again
-    }
-  }
-
-  if (frontPanelLocked) stuckMask |= low;  // A key held through unlocking stays ignored until release.
-  uint16_t pressed = low & ~stuckMask;
-
-  // Accept a state only when two consecutive samples agree (glitch filter, 25 ms poll).
-  if (pressed != lastLow) {
-    lastLow = pressed;
-    return -1;
-  }
-
-  byte cnt = 0;
-  byte key = 0;
-  for (byte b = 0; b < 12; b++) {
-    if (pressed & (1 << b)) {
-      cnt++;
-      key = b;
-    }
-  }
-
+  if (DirectFrequencyEntryActive()) dxContext = DXKeyReader::Context::Backspace;
+  else if (DXReaderActive()) dxContext = DXKeyReader::Context::Reader;
 #ifdef SPEECH_ENGLISH_ONLY
-  // Speech build: a short press is given on release, a long press (0.6 s) as 200 + the key value, once.
-  static unsigned long heldSince = 0;
-  static bool longSent = false;
-  if (cnt == 1) {
-    if (heldNum == -1) { heldNum = numval[key]; heldSince = now; longSent = false; }
-    else if (!longSent && now - heldSince >= 600) { longSent = true; keypadtimer = millis(); return 200 + heldNum; }
-  } else if (cnt == 0 && heldNum != -1) {
-    int k = heldNum;
-    heldNum = -1;
-    if (!longSent) { keypadtimer = millis(); return k; }
-  }
-  return -1;
+  constexpr bool longPresses = true;
 #else
-  if (cnt == 1) {
-    if (heldNum == -1) {
-      heldNum = numval[key];
-      keypadtimer = millis();
-      return heldNum;
-    }
-  } else if (cnt == 0) {
-    heldNum = -1;
-  }
-
-  return -1;
+  constexpr bool longPresses = false;
 #endif
+  const uint32_t now = millis();
+  const int event = keypad.poll(raw, dxContext, frontPanelLocked, longPresses, now);
+  if (event != DXKeyReader::NONE) keypadtimer = now;
+  return event;
 }
 
 void ShowNum(int val, int color, int colorSmooth) {
@@ -6809,14 +6733,16 @@ int TuneFreq(int temp) {
   // Valid in more than one band: popup with the concrete choices, e.g. FM 96.80 MHz
   // or SW 9680 kHz. The touch entry screen has its own band buttons instead.
   freqPickerCount = count;
+  freqPickerSel = 0;
   for (byte i = 0; i < count; i++) {
     freqPickerBands[i] = matchBands[i];
     freqPickerFreqs[i] = matchFreqs[i];
+    if (matchBands[i] == band) freqPickerSel = i;
   }
-  freqPickerSel = 0;
   freqBandPicker = true;
   BuildFreqBandPicker();
-  speak(speechTr("Choose band, ") + speechBandMatchText(freqPickerBands[0], freqPickerFreqs[0]) + speechTr(", 1 of ") + String(count));
+  speak(speechTr("Choose band, ") + speechBandMatchText(freqPickerBands[freqPickerSel], freqPickerFreqs[freqPickerSel]) +
+        ", " + String(freqPickerSel + 1) + speechTr(" of ") + String(count));
   return 2;
 }
 
