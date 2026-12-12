@@ -123,6 +123,8 @@ static const SpeechTranslation speechTranslations[] = {
   {"Sleep timer off", "Wyłącznik czasowy wyłączony"},
   {"Sleep timer, switching off in one minute", "Wyłącznik czasowy: wyłączenie za minutę"},
   {"Speech off", "Mowa wyłączona"},
+  {"Keys locked", "Klawisze zablokowane"},
+  {"Keys unlocked", "Klawisze odblokowane"},
   {"Speech on", "Mowa włączona"},
   {"Squelch", "Blokada szumów"},
   {"Squelch ", "Blokada szumów "},

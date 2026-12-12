@@ -33,6 +33,7 @@ using fs::FS;
 #define SPRITE_BPP 16
 #endif
 bool speechAFJumped = false;            // the last frequency change came from an AF switch
+static bool frontPanelLocked = false;
 bool amWide = false;                    // AM "wide audio": the TEF's weak-signal treble/bass cut and softmute off
 bool amCar = false;                     // AM noise reduction (AM settings), NXP field values
 bool speechBrief = false, speechSignalAfterTune = false, speechHourly = false;   // screen reader settings
@@ -1198,6 +1199,7 @@ void setup() {
   speechBegin(chipmodel == 1);         // TEF6687 uses the active wave generator for speech
   applyScreenDark();                 // screen reader: panel and backlight off (setting) (eSpeak NG through the TEF wave generator)
   speechAbortCheck = [] {               // any control stops the voice; the loop then does what was asked
+    if (frontPanelLocked) return digitalRead(MODEBUTTON) == LOW && digitalRead(BANDBUTTON) == LOW;
     if (rotary != 0 || digitalRead(ROTARY_BUTTON) == LOW || digitalRead(MODEBUTTON) == LOW ||
         digitalRead(BANDBUTTON) == LOW || digitalRead(BWBUTTON) == LOW) return true;
     if (!keypadpresent || digitalRead(EXT_IRQ) == HIGH) return false;
@@ -1748,9 +1750,7 @@ static void speechShortcutTones(bool on) {
   if (!muted) radio.setUnMute();
 }
 
-static bool speechShortcutPressed() {
-  if (digitalRead(MODEBUTTON) != LOW || digitalRead(BANDBUTTON) != LOW) return false;
-  while (digitalRead(MODEBUTTON) == LOW || digitalRead(BANDBUTTON) == LOW) delay(10);
+static void toggleSpeechShortcut() {
   const bool on = !speechEnabled();
   speechShortcutTones(on);
   if (!on) speechSayNow(speechTr("Speech off"));
@@ -1758,16 +1758,46 @@ static bool speechShortcutPressed() {
   speechSaveEnabled();
   applyScreenDark();
   if (speechEnabled()) speak(speechTr("Speech on"));
+}
+
+static bool modeBandDown() {
+  return digitalRead(MODEBUTTON) == LOW && digitalRead(BANDBUTTON) == LOW;
+}
+
+static bool handleModeBandShortcut() {
+  if (!modeBandDown()) return false;
+  const uint32_t started = millis();
+  // Match PE5PVB's hold threshold. A short chord is handled only after release.
+  while (modeBandDown() && millis() - started < 1500) delay(5);
+  const bool longPress = millis() - started >= 1500;
+  if (longPress) {
+    frontPanelLocked = !frontPanelLocked;
+    memorystore = false;
+    touch_detect = firstTouchHandled = touchrepeat = false;
+    if (!advancedRDS && !afscreen && !rdsstatscreen && !menu && !BWtune &&
+        !freqkeypadtune && !freqBandPicker && !screensavertriggered && !batteryWarningActive) {
+      ShowTuneMode();
+    }
+    if (frontPanelLocked) cueConfirm(); else cueBack();
+  }
+  while (digitalRead(MODEBUTTON) == LOW || digitalRead(BANDBUTTON) == LOW) delay(10);
+  if (longPress) {
+    rotary = 0;
+    rotarycounter = 0;
+    speak(speechTr(frontPanelLocked ? "Keys locked" : "Keys unlocked"));
+  } else {
+    toggleSpeechShortcut();
+  }
   tottimer = screensavertimer = millis();
   delay(100);
   return true;
 }
 
-static bool waitForMenuSpeechShortcut(byte firstButton) {
+static bool waitForMenuModeBandShortcut(byte firstButton) {
   const uint32_t started = millis();
   // Menu handlers act immediately. Let the second button join a held press.
   do {
-    if (speechShortcutPressed()) return true;
+    if (handleModeBandShortcut()) return true;
     delay(5);
   } while (digitalRead(firstButton) == LOW && millis() - started < 250);
   return false;
@@ -1809,8 +1839,9 @@ void loop() {
     }
   }
 
-  if (screenDarkNow) touch_detect = false;   // screen curtain: no touch (its SPI lines are off; a hand on the glass would press things)
-  if (hardwaremodel == PORTABLE_TOUCH_ILI9341 && touch_detect) {
+  handleModeBandShortcut();
+  if (screenDarkNow || frontPanelLocked) touch_detect = false;
+  if (!frontPanelLocked && hardwaremodel == PORTABLE_TOUCH_ILI9341 && touch_detect) {
     if (tft.getTouchRawZ() > 100) {  // Check if the touch is active
       uint16_t x = 0, y = 0;
       // Failed or unstable samples must never become screen coordinates.
@@ -2160,7 +2191,7 @@ void loop() {
   }
   }
 
-  if (rotary == -1) {
+  if (!frontPanelLocked && rotary == -1) {
     tottimer = millis();
     if (batteryWarningActive) {
       batteryWarningActive = false;
@@ -2182,7 +2213,7 @@ void loop() {
     }
   }
 
-  if (rotary == 1) {
+  if (!frontPanelLocked && rotary == 1) {
     tottimer = millis();
     if (batteryWarningActive) {
       batteryWarningActive = false;
@@ -2204,9 +2235,7 @@ void loop() {
     }
   }
 
-  speechShortcutPressed();
-
-  if (digitalRead(BANDBUTTON) == LOW) {
+  if (!frontPanelLocked && digitalRead(BANDBUTTON) == LOW) {
     tottimer = millis();
     if (batteryWarningActive) {
       batteryWarningActive = false;
@@ -2225,7 +2254,7 @@ void loop() {
     }
   }
 
-  if (digitalRead(ROTARY_BUTTON) == LOW) {
+  if (!frontPanelLocked && digitalRead(ROTARY_BUTTON) == LOW) {
     tottimer = millis();
     if (batteryWarningActive) {
       batteryWarningActive = false;
@@ -2250,7 +2279,7 @@ void loop() {
     }
   }
 
-  if (digitalRead(MODEBUTTON) == LOW) {
+  if (!frontPanelLocked && digitalRead(MODEBUTTON) == LOW) {
     tottimer = millis();
     if (batteryWarningActive) {
       batteryWarningActive = false;
@@ -2270,13 +2299,13 @@ void loop() {
     }
   }
 
-  if (digitalRead(BWBUTTON) == LOW && freqkeypadtune && !screensavertriggered && !batteryWarningActive) {
+  if (!frontPanelLocked && digitalRead(BWBUTTON) == LOW && freqkeypadtune && !screensavertriggered && !batteryWarningActive) {
     tottimer = millis();
     FreqInputBackspace();
     while (digitalRead(BWBUTTON) == LOW) delay(50);
   }
 
-  if (digitalRead(BWBUTTON) == LOW && !BWtune && !freqkeypadtune && !freqBandPicker) {
+  if (!frontPanelLocked && digitalRead(BWBUTTON) == LOW && !BWtune && !freqkeypadtune && !freqBandPicker) {
     tottimer = millis();
     if (batteryWarningActive) {
       batteryWarningActive = false;
@@ -2297,8 +2326,8 @@ void loop() {
     keypadpolltimer = millis();
     int num;
     num = GetNum();
-    if (num == DXKeyReader::BACKSPACE) NumpadBackspace();
-    else if (num != -1)
+    if (!frontPanelLocked && num == DXKeyReader::BACKSPACE) NumpadBackspace();
+    else if (!frontPanelLocked && num != -1)
     {
       if (screensavertriggered) WakeToSleep(REVERSE);
       const bool readerFree = DXReaderActive();
@@ -2766,7 +2795,7 @@ void ToggleBand(byte nowBand) {
 }
 
 void BANDBUTTONPress() {
-  if (menu && digitalRead(BANDBUTTON) == LOW && waitForMenuSpeechShortcut(BANDBUTTON)) return;
+  if (menu && digitalRead(BANDBUTTON) == LOW && waitForMenuModeBandShortcut(BANDBUTTON)) return;
   morseStop();
   if (seek) radio.setUnMute();
   seek = false;
@@ -2793,7 +2822,7 @@ void BANDBUTTONPress() {
       unsigned long counter = millis();
       if (!BWtune && !freqkeypadtune && !freqBandPicker && !menu) {
         while (digitalRead(BANDBUTTON) == LOW && counter - counterold <= 1000) {
-          if (digitalRead(MODEBUTTON) == LOW && speechShortcutPressed()) return;
+          if (handleModeBandShortcut()) return;
           counter = millis();
         }
 
@@ -3419,7 +3448,7 @@ void doStereoToggle() {
 }
 
 void ModeButtonPress() {
-  if (menu && digitalRead(MODEBUTTON) == LOW && waitForMenuSpeechShortcut(MODEBUTTON)) return;
+  if (menu && digitalRead(MODEBUTTON) == LOW && waitForMenuModeBandShortcut(MODEBUTTON)) return;
   morseStop();
 #ifndef SPEECH_NO_GAMES
   // Held for three seconds in the menu: the games. A shorter press does what it did, on release.
@@ -3483,7 +3512,7 @@ void ModeButtonPress() {
         unsigned long counterold = millis();
         unsigned long counter = millis();
         while (digitalRead(MODEBUTTON) == LOW && counter - counterold <= 1000) {
-          if (digitalRead(BANDBUTTON) == LOW && speechShortcutPressed()) return;
+          if (handleModeBandShortcut()) return;
           counter = millis();
         }
 
@@ -4620,7 +4649,7 @@ void showAutoSquelch(bool mode) {
 }
 
 void doSquelch() {
-  if (!XDRGTKUSB && !XDRGTKTCP && usesquelch && !autosquelch) Squelch = map(analogRead(PIN_POT), 0, 4095, -100, 920);
+  if (!frontPanelLocked && !XDRGTKUSB && !XDRGTKTCP && usesquelch && !autosquelch) Squelch = map(analogRead(PIN_POT), 0, 4095, -100, 920);
   if (Squelch < - 800) Squelch = -100;
   if (Squelch > 900) Squelch = 920;
 
@@ -5138,6 +5167,15 @@ void doTuneMode() {
 }
 
 void ShowTuneMode() {
+  if (frontPanelLocked) {
+    if (!screenmute && !advancedRDS && !afscreen && !rdsstatscreen && !menu &&
+        !BWtune && !freqkeypadtune && !freqBandPicker) {
+      tft.fillRect(2, 36, 40, 62, BackgroundColor);
+      tft.fillRoundRect(2, 58, 40, 18, 2, SecondaryColor);
+      tftPrint(ACENTER, "LOCK", 22, 60, BackgroundColor, SecondaryColor, 16);
+    }
+    return;
+  }
   if (!screenmute) {
     switch (tunemode) {
       case TUNE_MAN:
@@ -6519,13 +6557,13 @@ byte numval[16] = {
 
 static DXKeyReader dxKeys;
 static bool DirectFrequencyEntryActive() {
-  return freq_in > 0 && tunemode != TUNE_MEM && !memorystore && !scandxmode &&
+  return !frontPanelLocked && freq_in > 0 && tunemode != TUNE_MEM && !memorystore && !scandxmode &&
          (!screenmute || speechEnabled()) && !screensavertriggered && !batteryWarningActive &&
          !BWtune && !freqkeypadtune && !freqBandPicker && !menu &&
          !advancedRDS && !rdsstatscreen && !afscreen;
 }
 static bool DXReaderActive() {
-  return speechEnabled() && freq_in == 0 && !memorystore && !batteryWarningActive &&
+  return !frontPanelLocked && speechEnabled() && freq_in == 0 && !memorystore && !batteryWarningActive &&
          !BWtune && !freqkeypadtune && !freqBandPicker && !menu && !scandxmode;
 }
 
@@ -6583,6 +6621,7 @@ int GetNum(void) {
     }
   }
 
+  if (frontPanelLocked) stuckMask |= low;  // A key held through unlocking stays ignored until release.
   uint16_t pressed = low & ~stuckMask;
 
   // Accept a state only when two consecutive samples agree (glitch filter, 25 ms poll).
