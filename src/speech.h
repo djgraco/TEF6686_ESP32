@@ -29,7 +29,7 @@ bool speechEnabled();
 void speechSetEnabled(bool on);
 void speechSetRate(int wordsPerMinute);     // 80 - 900 (above 450: eSpeak at 400 + sonic)
 int speechRate();
-void speechSetVolume(int percent);           // 25 - 100
+void speechSetVolume(int percent);           // 5 - 100
 int speechVolume();
 void speechRestoreVolume();
 // eSpeak parameters, 0..100 in steps of 10; defaults: pitch 50, inflection 100.
@@ -44,7 +44,10 @@ bool speechPolish();
 void speechSetVariant(SpeechVariant variant);
 SpeechVariant speechVariant();
 byte speechVariantCount();
-static const int speechVolumes[] = {25, 40, 55, 70, 85, 100};
+static constexpr int speechVolumes[] = {
+  5, 10, 15, 20, 25, 30, 35, 40, 45, 50,
+  55, 60, 65, 70, 75, 80, 85, 90, 95, 100
+};
 static const byte SPEECH_VOLUME_COUNT = sizeof(speechVolumes) / sizeof(speechVolumes[0]);
 byte speechVolumeIndex(int percent);
 

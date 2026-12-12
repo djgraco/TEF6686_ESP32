@@ -46,8 +46,10 @@ static constexpr const char *polishVoices[] = {"pl", "pl+f2", "pl+max", "pl+rob"
 static bool wantPolish = true;
 static SpeechVariant englishVariant = SPEECH_VOICE_MAX, polishVariant = SPEECH_VOICE_SANDRO;
 static std::atomic<const char *> wantedVoice{polishVoices[SPEECH_VOICE_SANDRO]};
-static volatile int volumePct = 100;       // speech level, applied to the samples
-static int savedVolume = 100;
+static constexpr int MIN_SPEECH_VOLUME = speechVolumes[0];
+static constexpr int MAX_SPEECH_VOLUME = speechVolumes[SPEECH_VOLUME_COUNT - 1];
+static volatile int volumePct = MAX_SPEECH_VOLUME;  // speech level, applied to the samples
+static int savedVolume = MAX_SPEECH_VOLUME;
 static volatile bool engineFailed = false;
 static volatile int wantedRate = 200, appliedRate = 0;
 static volatile int wantedPitch = 50, wantedRange = 100;
@@ -384,8 +386,9 @@ void speechLoadSettings() {
   if (idx < SPEECH_RATE_COUNT) savedRate = speechRates[idx];
   else savedRate = (r >= 80 && r <= 450) ? speechRates[speechRateIndex(r)] : 200;
   wantedRate = savedRate;
-  int v = EEPROM.readByte(EE_SPEECH_VOLUME);
-  volumePct = (v >= 25 && v <= 100) ? speechVolumes[speechVolumeIndex(v)] : 100;
+  const int v = EEPROM.readByte(EE_SPEECH_VOLUME);
+  volumePct = (v >= MIN_SPEECH_VOLUME && v <= MAX_SPEECH_VOLUME)
+                ? speechVolumes[speechVolumeIndex(v)] : MAX_SPEECH_VOLUME;
   savedVolume = volumePct;
   // Encoded indices distinguish our settings from erased / old games' bytes.
   byte pitch = EEPROM.readByte(EE_SPEECH_PITCH), range = EEPROM.readByte(EE_SPEECH_RANGE);
@@ -414,7 +417,7 @@ void speechSaveEnabled() {
   EEPROM.commit();
 }
 int speechSavedRate() { return savedRate; }
-void speechSetVolume(int percent) { volumePct = constrain(percent, 25, 100); }
+void speechSetVolume(int percent) { volumePct = constrain(percent, MIN_SPEECH_VOLUME, MAX_SPEECH_VOLUME); }
 void speechRestoreVolume() { volumePct = savedVolume; }
 int speechVolume() { return volumePct; }
 void speechSetPitch(int value) { wantedPitch = ((constrain(value, 0, 100) + 5) / 10) * 10; }
