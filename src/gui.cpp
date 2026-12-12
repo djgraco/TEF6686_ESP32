@@ -11,7 +11,7 @@ void speechExtraSave();
 void applyScreenDark();
 void saveScreenDark();
 void applyAMAudio();
-static const int EE_AM_CAR = 2307;
+#include "settings_storage.h"
 #include "constants.h"
 #include "audiocues.h"
 #include <WiFi.h>

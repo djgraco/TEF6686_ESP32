@@ -24,6 +24,7 @@ using fs::FS;
 #endif
 #include "src/speech.h"
 #include "src/dp666_keypad.h"
+#include "src/settings_storage.h"
 #include "driver/gpio.h"
 #include "rom/gpio.h"
 #include "soc/gpio_sig_map.h"
@@ -43,9 +44,7 @@ bool speechReadDigits = true;          // read the entry after a digit is typed
 byte speechTuneDelayIdx = 3;            // 0/1/2 automatic delays; 3 on request (default)
 #define speechTuneDelay() ((uint32_t)(speechTuneDelayIdx == 0 ? 250 : speechTuneDelayIdx == 2 ? 900 : 450))
 bool screenDarkSet = true;              // screen reader: screen curtain (on by default)
-static const int EE_SPEECH_DIGITS = 2319;
 static const byte SPEECH_DIGITS_OFF = 0xD6;  // any other value leaves digit echo on
-static const int EE_AM_WIDE = 2305;     // a byte of the removed games' scores; 0xA5 = on
 
 byte ssbMode = 0, ssbOpen = 0;          // experimental: 1 = LSB, 2 = USB (AM receiver, 3 kHz filter, tuned 1 kHz beside)
 extern int16_t amTuneOffset;
@@ -610,7 +609,6 @@ void applyAMAudio() {
 // backlight is off, and the display lines (SCK 18, MOSI 23, DC 17, CS 5) are taken from the SPI bus and left as
 // inputs, so the firmware's drawing - still needed, the menu speech reads what is drawn - no longer reaches the
 // wires: no SPI edges to be heard on MW. ESP-IDF calls are used, not pinMode(), which would take the SPI bus down.
-static const int EE_SCREEN_DARK = 2308;   // 0x5A = off
 void saveScreenDark() { EEPROM.writeByte(EE_SCREEN_DARK, screenDarkSet ? 0xA5 : 0x5A); EEPROM.commit(); }
 static bool screenDarkNow = false;
 static const gpio_num_t screenLines[] = {GPIO_NUM_18, GPIO_NUM_23, (gpio_num_t)TFT_DC, (gpio_num_t)TFT_CS};
@@ -709,11 +707,15 @@ void setup() {
   gpio_set_drive_capability((gpio_num_t) 23, GPIO_DRIVE_CAP_0);
 
   setupmode = true;
-  EEPROM.begin(EE_TOTAL_CNT);
+  if (!beginSettingsStorage()) {
+    Serial.begin(115200);
+    Serial.println("Could not initialize EEPROM settings");
+    for (;;) delay(1000);
+  }
   if (EEPROM.readByte(EE_BYTE_CHECKBYTE) != EE_CHECKBYTE_VALUE) DefaultSettings();
   speechLoadSettings();
   amWide = EEPROM.readByte(EE_AM_WIDE) == 0xA5;
-  amCar = EEPROM.readByte(2307) == 0xA5;
+  amCar = EEPROM.readByte(EE_AM_CAR) == 0xA5;
   speechExtraLoad();
   screenDarkSet = EEPROM.readByte(EE_SCREEN_DARK) != 0x5A;
 
@@ -1422,26 +1424,25 @@ static void speechSleepTimerService() {
   if ((int32_t)(millis() - sleepAt) >= 0) { sleepAt = 0; speechSayNow(speechTr("Switching off")); deepSleep(); }
 }
 
-// Screen reader settings kept in the freed EEPROM bytes: verbosity (2310), signal after tuning (2311),
-// hourly time (2312), usage hints (2318); 0xA5 = on (brief for verbosity).
+// Screen reader settings: 0xA5 = on (brief for verbosity).
 void speechExtraLoad() {
-  speechBrief = EEPROM.readByte(2310) == 0xA5;
-  speechHints = EEPROM.readByte(2318) == 0xA5;
+  speechBrief = EEPROM.readByte(EE_SPEECH_BRIEF) == 0xA5;
+  speechHints = EEPROM.readByte(EE_SPEECH_HINTS) == 0xA5;
   speechReadDigits = EEPROM.readByte(EE_SPEECH_DIGITS) != SPEECH_DIGITS_OFF;
-  speechSignalAfterTune = EEPROM.readByte(2311) == 0xA5;
-  speechHourly = EEPROM.readByte(2312) == 0xA5;
-  speechAutoRT = EEPROM.readByte(2313) == 0xA5;
-  byte d = EEPROM.readByte(2314);
+  speechSignalAfterTune = EEPROM.readByte(EE_SPEECH_SIGNAL) == 0xA5;
+  speechHourly = EEPROM.readByte(EE_SPEECH_HOURLY) == 0xA5;
+  speechAutoRT = EEPROM.readByte(EE_SPEECH_AUTO_RT) == 0xA5;
+  byte d = EEPROM.readByte(EE_SPEECH_TUNE_DELAY);
   speechTuneDelayIdx = d >= 0x80 && d <= 0x83 ? d - 0x80 : 3;
 }
 void speechExtraSave() {
-  EEPROM.writeByte(2310, speechBrief ? 0xA5 : 0);
-  EEPROM.writeByte(2318, speechHints ? 0xA5 : 0);
+  EEPROM.writeByte(EE_SPEECH_BRIEF, speechBrief ? 0xA5 : 0);
+  EEPROM.writeByte(EE_SPEECH_HINTS, speechHints ? 0xA5 : 0);
   EEPROM.writeByte(EE_SPEECH_DIGITS, speechReadDigits ? 0 : SPEECH_DIGITS_OFF);
-  EEPROM.writeByte(2311, speechSignalAfterTune ? 0xA5 : 0);
-  EEPROM.writeByte(2312, speechHourly ? 0xA5 : 0);
-  EEPROM.writeByte(2313, speechAutoRT ? 0xA5 : 0);
-  EEPROM.writeByte(2314, 0x80 + speechTuneDelayIdx);
+  EEPROM.writeByte(EE_SPEECH_SIGNAL, speechSignalAfterTune ? 0xA5 : 0);
+  EEPROM.writeByte(EE_SPEECH_HOURLY, speechHourly ? 0xA5 : 0);
+  EEPROM.writeByte(EE_SPEECH_AUTO_RT, speechAutoRT ? 0xA5 : 0);
+  EEPROM.writeByte(EE_SPEECH_TUNE_DELAY, 0x80 + speechTuneDelayIdx);
   EEPROM.commit();
 }
 static String speechSignalWord() {
@@ -5743,6 +5744,7 @@ void MuteScreen(bool setting) {
 }
 
 void DefaultSettings() {
+  for (int addr = EE_TEFA_SETTINGS_START; addr < EE_TEFA_SETTINGS_END; ++addr) EEPROM.writeByte(addr, 0xFF);
   EEPROM.writeByte(EE_BYTE_FREQ_KEYPAD, 1);
   EEPROM.writeByte(EE_BYTE_KEYPAD_CURRENT_BAND, 0);
   EEPROM.writeByte(EE_BYTE_ARS_DISPLAY, 0);

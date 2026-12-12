@@ -51,7 +51,7 @@ static constexpr int speechVolumes[] = {
 static const byte SPEECH_VOLUME_COUNT = sizeof(speechVolumes) / sizeof(speechVolumes[0]);
 byte speechVolumeIndex(int percent);
 
-// Settings (Device settings: Speech, Speech rate); kept in the EEPROM bytes the removed games used.
+// Voice settings saved in the TEFAccessible EEPROM block.
 static const int speechRates[] = {80, 100, 120, 140, 160, 180, 200, 220, 250, 280, 320, 360, 400, 450,
                                    500, 550, 600, 650, 700, 750, 800, 850, 900};   // above 450: sonic
 static const byte SPEECH_RATE_COUNT = sizeof(speechRates) / sizeof(speechRates[0]);

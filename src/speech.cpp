@@ -8,6 +8,7 @@
 // eSpeak NG: espeak-ng/espeak-ng through pschatzmann/arduino-espeak-ng (GPLv3); voice data in speech_data.h.
 #include "speech.h"
 #include "speech_locale.h"
+#include "settings_storage.h"
 extern byte language;
 extern const char *textUI(uint16_t number);
 const char *speechTr(const char *english) {
@@ -326,9 +327,6 @@ int speechRate() { return wantedRate; }
 static const uint32_t STACK_BYTES = 16384;
 static TaskHandle_t synthHandle = nullptr;
 
-// EEPROM: the bytes of the removed games' scores; values that do not fit mean "default".
-static const int EE_SPEECH_ON = 2303, EE_SPEECH_RATE = 2304, EE_SPEECH_VOLUME = 2306, EE_SPEECH_VOICE = 2309, EE_SPEECH_RATE_IDX = 2315, EE_SPEECH_PITCH = 2316, EE_SPEECH_RANGE = 2317;   // 0x5A = off; rate stored as wpm / 2
-static const int EE_SPEECH_VARIANTS = 2320;
 // 0xC0..0xFF encode stable IDs, three bits per language. Append new IDs here,
 // independently of the order in the menu.
 static const byte SPEECH_VARIANT_FORMAT = 0xC0;
