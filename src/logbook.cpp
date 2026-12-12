@@ -4,6 +4,24 @@
 
 String UDPlogold = "";
 
+// HTML-escape a CSV cell so RDS text cannot inject markup into the logbook page
+static String htmlEscape(const String &text) {
+  String out;
+  out.reserve(text.length() + 8);
+  for (unsigned int i = 0; i < text.length(); i++) {
+    char c = text.charAt(i);
+    switch (c) {
+      case '&': out += "&amp;"; break;
+      case '<': out += "&lt;"; break;
+      case '>': out += "&gt;"; break;
+      case '"': out += "&quot;"; break;
+      case '\'': out += "&#39;"; break;
+      default: out += c; break;
+    }
+  }
+  return out;
+}
+
 void handleRoot() {
   fs::File file = SPIFFS.open("/logbook.csv", "r");
   if (!file) {
@@ -93,7 +111,7 @@ void handleRoot() {
       startIndex = endIndex + 1;
       columnIndex++;
     }
-    html += "<th></th></tr><thead><tbody>";
+    html += "<th></th></tr></thead><tbody>";
   }
 
   bool hasData = false;
@@ -134,7 +152,7 @@ void handleRoot() {
           if (columnIndex == piCodeIndex) piCode = cell;
           if (columnIndex == frequencyIndex) frequency = cell;
 
-          html += "<td>" + cell + "</td>";
+          html += "<td>" + htmlEscape(cell) + "</td>";
           startIndex = endIndex + 1;
           columnIndex++;
         }
@@ -143,7 +161,7 @@ void handleRoot() {
         frequency.replace(" MHz", "");
 
         // Make row clickable
-        html += "<td><a href =\"https://maps.fmdx.org/#qth=&freq=" + frequency + "&findPi=" + piCode + "\"target=\"_blank\">🌐</a></td>";
+        html += "<td><a href =\"https://maps.fmdx.org/#qth=&freq=" + htmlEscape(frequency) + "&findPi=" + htmlEscape(piCode) + "\"target=\"_blank\">🌐</a></td>";
         html += "</tr>";
       }
     }
@@ -217,7 +235,7 @@ bool handleCreateNewLogbook() {
 
 byte addRowToCSV() {
   // Ensure there is at least 150 bytes of free space in SPIFFS before proceeding
-  if (SPIFFS.totalBytes() - SPIFFS.usedBytes() < 150 || logcounter > 1500) {
+  if (SPIFFS.totalBytes() - SPIFFS.usedBytes() < 1024 || logcounter > 1500) {   // A row with a long RT and eRT can exceed 150 bytes, and SPIFFS needs a free page
     return 2;  // Return 2 if insufficient free space is available
   }
 
@@ -314,7 +332,7 @@ String getCurrentDateTime(bool inUTC) {
 
   // Use the ESP32's time functions to retrieve the current time
   struct tm timeInfo;
-  if (!getLocalTime(&timeInfo)) {
+  if (!getLocalTime(&timeInfo, 0)) {                  // Timeout 0: the default waits up to 5 s when the year is before 2017
     return "-,-";  // Return placeholder if local time is unavailable
   }
 

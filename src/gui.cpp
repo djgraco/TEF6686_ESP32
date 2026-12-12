@@ -1669,7 +1669,7 @@ void ShowOneLine(byte position, byte item, bool selected) {
 
           FullLineSprite.setTextDatum(TR_DATUM);
           FullLineSprite.setTextColor(PrimaryColor, PrimaryColorSmooth, false);
-          SPK(FullLineSprite).drawString((mwstepsize ? "10" : "9"), 258, 2);
+          SPK(FullLineSprite).drawString((lwmwstepsize ? "10" : "9"), 258, 2);
           FullLineSprite.setTextColor(ActiveColor, ActiveColorSmooth, false);
           SPK(FullLineSprite).drawString("kHz", 300, 2);
           break;
@@ -2808,7 +2808,7 @@ void ShowOneButton(byte position, byte item, bool selected) {
 
           PSSprite.setTextDatum(TR_DATUM);
           PSSprite.setTextColor(PrimaryColor, PrimaryColorSmooth, false);
-          SPK(PSSprite).drawString((mwstepsize ? "10" : "9"), 73, 15);
+          SPK(PSSprite).drawString((lwmwstepsize ? "10" : "9"), 73, 15);
           PSSprite.setTextColor(ActiveColor, ActiveColorSmooth, false);
           PSSprite.setTextDatum(TL_DATUM);
           SPK(PSSprite).drawString("kHz", 77, 15);
@@ -3585,7 +3585,7 @@ static bool CueMenuValue(byte previousAudiofeedback) {
       switch (menuoption) {
         case ITEM1: return CueMenuToggle(softmuteam);
         case ITEM4: return CueMenuToggle(showSWMIBand);
-        case ITEM8: return CueMenuChoice(mwstepsize, 2);  // 9, 10 kHz
+        case ITEM8: return CueMenuChoice(lwmwstepsize, 2);  // 9, 10 kHz
         case ITEM10: return CueMenuToggle(amCar);
       }
       break;
@@ -4558,10 +4558,10 @@ void MenuUpDown(bool dir) {
           case ITEM3:
             if (dir) {
               AMLevelOffset++;
-              if (AMLevelOffset > 15) AMLevelOffset = -50;
+              if (AMLevelOffset > 15) AMLevelOffset = -41;                // -41 dB + the -7 dB calibration = -480, the UM minimum
             } else {
               AMLevelOffset--;
-              if (AMLevelOffset < -50) AMLevelOffset = 15;
+              if (AMLevelOffset < -41) AMLevelOffset = 15;
             }
 
             OneBigLineSprite.setTextDatum(TL_DATUM);
@@ -4638,14 +4638,14 @@ void MenuUpDown(bool dir) {
             break;
 
           case ITEM8:
-            mwstepsize = !mwstepsize;
+            lwmwstepsize = !lwmwstepsize;
 
             OneBigLineSprite.setTextDatum(TL_DATUM);
             OneBigLineSprite.setTextColor(ActiveColor, ActiveColorSmooth, false);
             SPK(OneBigLineSprite).drawString("kHz", 155, 0);
             OneBigLineSprite.setTextDatum(TR_DATUM);
             OneBigLineSprite.setTextColor(PrimaryColor, PrimaryColorSmooth, false);
-            SPK(OneBigLineSprite).drawString((mwstepsize ? "10" : "9"), 135, 0);
+            SPK(OneBigLineSprite).drawString((lwmwstepsize ? "10" : "9"), 135, 0);
             OneBigLineSprite.pushSprite(24, 118);
             break;
 
@@ -5787,7 +5787,7 @@ void DoMenu() {
             SPK(OneBigLineSprite).drawString("kHz", 155, 0);
             OneBigLineSprite.setTextDatum(TR_DATUM);
             OneBigLineSprite.setTextColor(PrimaryColor, PrimaryColorSmooth, false);
-            SPK(OneBigLineSprite).drawString((mwstepsize ? "10" : "9"), 135, 0);
+            SPK(OneBigLineSprite).drawString((lwmwstepsize ? "10" : "9"), 135, 0);
             OneBigLineSprite.pushSprite(24, 118);
             break;
 
@@ -6169,23 +6169,12 @@ void DoMenu() {
 void Infoboxprint(const char* input) {
   speechCaptureAdd(input);   // inside a menu: read with the rest
   if (!speechCapturing()) speak(input);
-  int length = strlen(input);
-  int newlineIndex = -1;
-
-  for (int i = 0; i < length; i++) {
-    if (input[i] == '\n') {
-      newlineIndex = i;
-      break;
-    }
-  }
+  String text = input;
+  int newlineIndex = text.indexOf('\n');
 
   if (newlineIndex != -1) {
-    char* line1 = (char*)malloc((newlineIndex + 1) * sizeof(char));
-    strncpy(line1, input, newlineIndex);
-    line1[newlineIndex] = '\0';
-
-    char* line2 = (char*)malloc((length - newlineIndex) * sizeof(char));
-    strcpy(line2, input + newlineIndex + 1);
+    String line1 = text.substring(0, newlineIndex);
+    String line2 = text.substring(newlineIndex + 1);
     if (menu) {
       tftPrint(ACENTER, line1, 155, 48, ActiveColor, ActiveColorSmooth, 28);
       tftPrint(ACENTER, line2, 155, 78, ActiveColor, ActiveColorSmooth, 28);
@@ -6196,15 +6185,13 @@ void Infoboxprint(const char* input) {
       FrequencySprite.drawString(line1, 100, 5);
       FrequencySprite.drawString(line2, 100, 25);
     }
-    free(line1);
-    free(line2);
   } else {
     if (menu) {
-      tftPrint(ACENTER, input, 155, 78, ActiveColor, ActiveColorSmooth, 28);
+      tftPrint(ACENTER, text, 155, 78, ActiveColor, ActiveColorSmooth, 28);
     } else if (setupmode) {
-      tftPrint(ACENTER, input, 155, 70, ActiveColor, ActiveColorSmooth, 28);
+      tftPrint(ACENTER, text, 155, 70, ActiveColor, ActiveColorSmooth, 28);
     } else {
-      FrequencySprite.drawString(input, 100, 15);
+      FrequencySprite.drawString(text, 100, 15);
     }
   }
 }
@@ -6449,6 +6436,12 @@ void DrawSetupTitle(String text, int y, int color, int smoothColor) {
   }
 }
 void SetupPrompt(int label) {
+  // Clear the title band first: a one-line prompt sits on the row where a two-line
+  // prompt has its second line, so without this the texts overlap (issue #968).
+  // The value row and the touch buttons below are left alone.
+  tft.setViewport(13, 30, 292, 88);
+  tft.pushImage(0, 0, 292, 170, CurrentTheme == 7 ? popupbackground_wo : popupbackground);
+  tft.resetViewport();
   DrawSetupTitle(textUI(label), 48, ActiveColor, ActiveColorSmooth);
 }
 void DrawTouchCalibrationScreen() {

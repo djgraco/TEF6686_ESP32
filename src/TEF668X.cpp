@@ -304,7 +304,7 @@ uint16_t TEF6686::TestAF() {
 
 
 void TEF6686::init(byte TEF) {
-  uint8_t bootstatus;
+  uint8_t bootstatus = 0;                 // Stays 0 (boot state, load the patch) when the tuner does not answer
   int xtalADC = 0;
   Tuner_I2C_Init();
   Tuner_Find();
@@ -331,7 +331,7 @@ void TEF6686::init(byte TEF) {
       Tuner_Init_Clock(0);
       log_d("TEF668X XTAL : 4M");
     }
-    power(1);
+    power(1);                             // Operation mode 1 = standby; the sketch switches to normal mode before the first tune
     Tuner_Init(tuner_init_tab);
   }
 }
@@ -610,6 +610,7 @@ void TEF6686::processRDSGroup(byte showrdserrors) {
         RdsPiBuffer::State piState = rds.piBuffer.add(rds.rdsA, piErrorLevel != 0);
         if (piState == RdsPiBuffer::STATE_CORRECT || piState == RdsPiBuffer::STATE_VERY_LIKELY) {
           rds.correctPI = rds.rdsA;
+          rds.piLocked = true;
           afreset = false;
         }
       }
@@ -900,8 +901,9 @@ void TEF6686::processRDSGroup(byte showrdserrors) {
                   doubletestfreq = (rds.rdsC & 0xFF) * 10 + 8750;
                 }
 
-                if (((rds.rdsC >> 8) > 0 && (rds.rdsC >> 8) < 205) && ((rds.rdsC >> 8) > 0 && (rds.rdsC >> 8) < 205)) {
-                  if (afmethodBprobe) af_counterbcheck += 2;
+                if (afmethodBprobe) {                                                           // Count every valid AF code of the pair
+                  if ((rds.rdsC >> 8) > 0 && (rds.rdsC >> 8) < 205) af_counterbcheck++;
+                  if ((rds.rdsC & 0xFF) > 0 && (rds.rdsC & 0xFF) < 205) af_counterbcheck++;
                 }
 
                 if ((rds.rdsB >> 11) == 0 && af_counter < 50) {
@@ -1355,7 +1357,7 @@ void TEF6686::processRDSGroup(byte showrdserrors) {
             }
           }
 
-          if (rds.rdsC >> 12 == 1 && rdsblock == RDS_GROUP_1A) rds.hasTMC = true;               // TMC flag
+          if (((rds.rdsC >> 12) & 7) == 1 && rdsblock == RDS_GROUP_1A) rds.hasTMC = true;        // TMC flag (variant 1, ignore the linkage actuator bit)
 
           if (!rdsDerrorThreshold) {
             if (rds.rdsD != 0) {                                                                // PIN decoder
@@ -1380,6 +1382,23 @@ void TEF6686::processRDSGroup(byte showrdserrors) {
               initab = false;
             }
 
+            byte segment = rds.rdsB & 0xf;                                                      // RT character segment
+            char seg[4] = { (char)(rds.rdsC >> 8), (char)(rds.rdsC & 0xff), (char)(rds.rdsD >> 8), (char)(rds.rdsD & 0xff) };
+
+            // A new text starts with a toggled A/B flag. Stations that never toggle it are
+            // caught by a segment that no longer matches what was received for it before.
+            bool newText = rds.rtAB != rtABold;
+            if (!newText && (rtSegments & (1 << segment)) && memcmp(seg, rt_buffer + segment * 4, 4) != 0) newText = true;
+            if (newText) {
+              for (byte i = 0; i < 64; i++) rt_buffer[i] = 0x20;
+              rt_buffer[64] = '\0';
+              rtSegments = 0;
+              rtABold = rds.rtAB;
+            }
+
+            memcpy(rt_buffer + segment * 4, seg, 4);
+            rtSegments |= 1 << segment;
+
             byte endmarkerRT64 = 64;
             for (byte i = 0; i < endmarkerRT64; i++) {
               if (rt_buffer[i] == 0x0d) {
@@ -1388,44 +1407,15 @@ void TEF6686::processRDSGroup(byte showrdserrors) {
               }
             }
 
-            if (rds.rtAB != rtABold) {                                                          // Erase old RT, because of AB change
-              initrt = false;
-              if (rds.rtbuffer) {
-                char rt_buffer_temp[129];
-                bool found = false;
-                strcpy(rt_buffer_temp, rt_buffer);
+            // Complete when every segment up to the end marker, or all 16, has been received.
+            uint16_t needed = endmarkerRT64 < 64 ? (1 << (endmarkerRT64 / 4 + 1)) - 1 : 0xFFFF;
+            bool complete = (rtSegments & needed) == needed;
 
-                for (int i = 0; i < 129; i++) {
-                  if (rt_buffer_temp[i] == 0x0D) {
-                    found = true;
-                  }
-                  if (found) {
-                    rt_buffer_temp[i] = '\0';
-                  }
-                }
-
-                wchar_t RTtext[65] = L"";                                                         // Create 16 bit char buffer for Extended ASCII
-                RDScharConverter(rt_buffer_temp, RTtext, sizeof(RTtext) / sizeof(wchar_t), (underscore > 1 ? true : false)); // Convert 8 bit ASCII to 16 bit ASCII
-                rds.stationText = convertToUTF8(RTtext);                                          // Convert RDS characterset to ASCII
-                rds.stationText = extractUTF8Substring(rds.stationText, 0, endmarkerRT64, (underscore > 1 ? true : false));  // Make sure RT does not exceed 64 characters
-                rds.stationText = trimTrailingSpaces(rds.stationText);                            // Trim empty spaces at the end
-              }
-
-              for (byte i = 0; i < 64; i++) {
-                rt_buffer[i] = 0x20;
-              }
-              rt_buffer[64] = '\0';
-              rtABold = rds.rtAB;
-            }
-
-            offset = (rds.rdsB & 0xf) * 4;                                                      // Get RT character segment
-            rt_buffer[offset + 0] = rds.rdsC >> 8;                                              // First character of segment
-            rt_buffer[offset + 1] = rds.rdsC & 0xff;                                            // Second character of segment
-            rt_buffer[offset + 2] = rds.rdsD >> 8;                                              // Thirth character of segment
-            rt_buffer[offset + 3] = rds.rdsD & 0xff;                                            // Fourth character of segment
-
-
-            if (initrt || !rds.rtbuffer) {
+            // Without RT buffering the text builds up on screen as it comes in. With it the
+            // screen keeps the previous text until the new one is complete; only the first
+            // text after tuning builds up, so the screen is not empty for seconds.
+            if (!rds.rtbuffer || initrt || complete) {
+              if (complete) initrt = false;
               char rt_buffer_temp[129];
               bool found = false;
               strcpy(rt_buffer_temp, rt_buffer);
@@ -1702,14 +1692,14 @@ void TEF6686::processRDSGroup(byte showrdserrors) {
             }
 
             if (offset == 0 || foundendmarker) {
-              if (eRTcoding) rds.enhancedRTtext = eRT_buffer; else rds.enhancedRTtext = ucs2ToUtf8(eRT_buffer); // Convert to UTF-8 or UCS-2
+              if (eRTcoding) rds.enhancedRTtext = eRT_buffer; else rds.enhancedRTtext = ucs2ToUtf8(eRT_buffer, sizeof(eRT_buffer)); // Convert to UTF-8 or UCS-2
               rds.enhancedRTtext = trimTrailingSpaces(rds.enhancedRTtext);
               if (rds.enhancedRTtext.length() > 0) rds.hasEnhancedRT = true;
             }
           }
 
 
-          if (!rdsBerrorThreshold && rdsblock == 16 && (bitRead(rds.rdsB, 15))) rds.hasTMC = true;  // TMC flag
+          if (!rdsBerrorThreshold && rdsblock == 16) rds.hasTMC = true;                           // TMC flag (group 8A; bit 15 of block B is implied by the group type)
 
           if ((!rdsBerrorThreshold && !rdsCerrorThreshold && !rdsDerrorThreshold) && DABAFblock == rdsblock && rds.hasDABAF) {
             rds.dabaffreq = (rds.rdsC * 16);
@@ -1838,7 +1828,7 @@ void TEF6686::processRDSGroup(byte showrdserrors) {
       case RDS_GROUP_15A: {
           if (showrdserrors == 3 || (!rdsBerrorThreshold && !rdsCerrorThreshold && !rdsDerrorThreshold)) {
             if (pslong_process && rds.stationNameLong.length() > 0) rds.hasLongPS = true;
-            offset = (rds.rdsB & 0xf) * 4;                                                                // Get Long PS character segment
+            offset = (rds.rdsB & 0x7) * 4;                                                                // Get Long PS character segment (3-bit address, 8 segments of 4 chars)
 
             pslong_buffer2[offset + 0] = pslong_buffer[offset + 0];                                       // Copy PS long buffer
             pslong_buffer2[offset + 1] = pslong_buffer[offset + 1];
@@ -1875,7 +1865,7 @@ void TEF6686::processRDSGroup(byte showrdserrors) {
               if (offset == 0) packet0long = true;
               if (offset == 4) packet1long = true;
               if (offset == 8) packet2long = true;
-              if (offset == 16) packet3long = true;
+              if (offset == 12) packet3long = true;
               PSLongtext = pslong_buffer;
               rds.stationNameLong = extractUTF8Substring(pslong_buffer, 0, endmarkerLPS, true);
               rds.stationNameLong = trimTrailingSpaces(rds.stationNameLong);
@@ -2006,6 +1996,7 @@ void TEF6686::clearRDS (bool fullsearchrds) {
   previous_rdsD = 0;
   piold = 0;
   rds.correctPI = 0;
+  rds.piLocked = false;
   rds.ECC = 254;
   rds.LIC = 254;
   rds.pinHour = 0;
@@ -2054,6 +2045,7 @@ void TEF6686::clearRDS (bool fullsearchrds) {
   rds.rdsDerror = true;
   initrt = true;
   initab = true;
+  rtSegments = 0;
   rds.rdsplusTag1 = 169;
   rds.rdsplusTag2 = 169;
   afinit = false;
@@ -2317,11 +2309,11 @@ String TEF6686::trimTrailingSpaces(String str) {
   return str.substring(0, end + 1);
 }
 
-String TEF6686::ucs2ToUtf8(const char* ucs2Input) {
+String TEF6686::ucs2ToUtf8(const char* ucs2Input, size_t maxLength) {
   String utf8Output;
 
   size_t length = 0;
-  while (ucs2Input[length] != '\0' || ucs2Input[length + 1] != '\0') {
+  while (length + 1 < maxLength && (ucs2Input[length] != '\0' || ucs2Input[length + 1] != '\0')) {   // Stop at a 00 00 pair or at the end of the buffer
     length += 2;
   }
 

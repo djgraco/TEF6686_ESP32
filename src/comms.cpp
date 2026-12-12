@@ -2,6 +2,7 @@
 #include "constants.h"
 #include <EEPROM.h>
 #include <ESPmDNS.h>
+#include <lwip/sockets.h>
 
 
 bool MPXsetbyXDR = false;
@@ -10,15 +11,53 @@ extern mem presets[];
 
 static bool _wifiServicesUp = false;
 
+// Output to the TCP client (XDR-GTK or RDS Spy) without ever blocking the main loop.
+// NetworkClient::write() waits up to 10 s when the peer acknowledges slowly, as an
+// Android hotspot does, which froze the display while the audio kept playing (#979).
+// Data is sent with MSG_DONTWAIT; what does not fit is kept in a small pending
+// buffer and goes out first next time. When that buffer is full as well, new data is
+// dropped rather than queued, so after a frequency change the client is not fed
+// several seconds of data from the previous station.
+static String _tcpPending;
+static const size_t TCP_PENDING_MAX = 1024;
+
+static void tcpFlushPending() {
+  int fd = RemoteClient.fd();
+  if (fd < 0 || _tcpPending.length() == 0) return;
+  int sent = send(fd, _tcpPending.c_str(), _tcpPending.length(), MSG_DONTWAIT);
+  if (sent <= 0) return;
+  _tcpPending.remove(0, sent);
+}
+
+void TcpPrint(const String &text) {
+  if (!RemoteClient.connected()) {
+    _tcpPending = "";
+    return;
+  }
+  tcpFlushPending();
+  if (_tcpPending.length() + text.length() > TCP_PENDING_MAX) return;  // peer too slow: drop
+  _tcpPending += text;
+  tcpFlushPending();
+}
+
+// Tell the XDR-GTK client (FM-DX webserver) where we are after a tune that it did not
+// request itself, e.g. one that came in over UDP from TEF Logger or StationList (issue #982).
+void AnnounceFreq() {
+  if (!(XDRGTKUSB || XDRGTKTCP)) return;
+  if (band == BAND_FM) DataPrint("M0\nT" + String((frequency + ConverterSet * 100) * 10) + "\n");
+  else if (band == BAND_OIRT) DataPrint("M0\nT" + String(frequency_OIRT * 10) + "\n");
+  else DataPrint("M1\nT" + String(frequency_AM) + "\n");
+}
+
 void Communication() {
   if (!menu) {
     if (wifi && _wifiServicesUp) {
       int packetSize = Udp.parsePacket();
       if (packetSize > 0) {
-        char packetBuffer[packetSize + 1];  // +1 for null terminator
+        char packetBuffer[256];             // Fixed buffer; longer datagrams are truncated
+        if (packetSize > (int)sizeof(packetBuffer) - 1) packetSize = sizeof(packetBuffer) - 1;
         Udp.read(packetBuffer, packetSize);
         packetBuffer[packetSize] = '\0';  // Ensure valid string
-        Udp.endPacket();
 
         String packet = String(packetBuffer);
 
@@ -39,6 +78,7 @@ void Communication() {
               ShowTuneMode();
               if (command == 'U') TuneUp(); else TuneDown();
               ShowFreq(0);
+              AnnounceFreq();
               break;
 
             case '>':
@@ -79,6 +119,7 @@ void Communication() {
                 radio.SetFreq(frequency);
               }
               ShowFreq(0);
+              AnnounceFreq();
               break;
 
             case 'S': if (!scandxmode) startFMDXScan(); break;
@@ -86,6 +127,7 @@ void Communication() {
 
             case 'R': radio.clearRDS(fullsearchrds); break;
           }
+          externaltune = false;
           return;
         }
 
@@ -103,16 +145,16 @@ void Communication() {
             if (scandxmode) cancelDXScan();
 
             if (tempfreq >= FREQ_FM_OIRT_START && tempfreq <= FREQ_FM_OIRT_END) {
+              frequency_OIRT = tempfreq;
               if (band != BAND_OIRT) {
                 band = BAND_OIRT;
-                frequency_OIRT = tempfreq;
                 SelectBand();
               }
               radio.SetFreq(frequency_OIRT);
             } else {
+              frequency = tempfreq;
               if (band != BAND_FM) {
                 band = BAND_FM;
-                frequency = tempfreq;
                 SelectBand();
               }
               radio.SetFreq(frequency);
@@ -159,6 +201,7 @@ void Communication() {
 
           radio.clearRDS(fullsearchrds);
           ShowFreq(0);
+          AnnounceFreq();
           store = true;
           externaltune = false;
         }
@@ -171,8 +214,11 @@ void Communication() {
       } else {
         wificonnected = true;
         RemoteClient = Server.accept();
+        RemoteClient.setTimeout(100);                                       // readStringUntil() waits at most 100 ms for a line end
+        RemoteClient.setNoDelay(true);  // small lines go out at once, no Nagle wait
+        _tcpPending = "";
         passwordcrypt();
-        RemoteClient.print(saltkey + "\n");
+        TcpPrint(saltkey + "\n");
       }
     } else {
       if (Server.hasClient()) Server.accept().stop();
@@ -198,11 +244,11 @@ void Communication() {
           }
           XDRGTKTCP = true;
           if (XDRGTKMuteScreen) MuteScreen(1);
-          RemoteClient.print("o1,0\n");
-          RemoteClient.print("G" + String(!EQset) + String(!iMSset) + "\n");
+          TcpPrint("o1,0\n");
+          TcpPrint("G" + String(!EQset) + String(!iMSset) + "\n");
           store = true;
         } else {
-          RemoteClient.print("a0\n");
+          TcpPrint("a0\n");
         }
       }
     }
@@ -213,9 +259,12 @@ void Communication() {
       if (symPos >= 5) {
         String freq = data_str.substring(0, symPos);
         freq = freq.substring(0, freq.length() - 1);
-        frequency = freq.toInt();
+        long newfreq = freq.toInt();
+        if (newfreq < (long)LowEdgeSet * 10 || newfreq > (long)HighEdgeSet * 10) return;   // Outside the FM band edges
+        frequency = newfreq;
         if (scandxmode) cancelDXScan();
         radio.SetFreq(frequency);
+        if (afscreen) BuildAdvancedRDS();
         radio.clearRDS(fullsearchrds);
         if (band != BAND_FM) {
           band = BAND_FM;
@@ -237,7 +286,11 @@ void Communication() {
           band = BAND_FM;
           SelectBand();
         }
-        Serial.print("OK\nT" + String(frequency * 10) + "\nG" + String(!EQset) + String(!iMSset) + "\n");
+        Serial.print("OK\n");
+        if (band == BAND_FM) Serial.print("T" + String((frequency + ConverterSet * 100) * 10) + "\n");
+        else if (band == BAND_OIRT) Serial.print("T" + String(frequency_OIRT * 10) + "\n");
+        else Serial.print("T" + String(frequency_AM) + "\n");
+        Serial.print("G" + String(!EQset) + String(!iMSset) + "\n");
         XDRGTKUSB = true;
         if (XDRGTKMuteScreen) MuteScreen(1);
       } else if (data_str.charAt(0) == 's') {
@@ -391,7 +444,9 @@ void Communication() {
       if (symPos >= 5) {
         String freq = data_str.substring(0, symPos);
         freq = freq.substring(0, freq.length() - 1);
-        frequency = freq.toInt();
+        long newfreq = freq.toInt();
+        if (newfreq < (long)LowEdgeSet * 10 || newfreq > (long)HighEdgeSet * 10) return;   // Outside the FM band edges
+        frequency = newfreq;
         if (scandxmode) cancelDXScan();
         radio.SetFreq(frequency);
         if (afscreen) BuildAdvancedRDS();
@@ -768,7 +823,7 @@ void XDRGTKRoutine() {
 
         switch (buff[1]) {
           case 'a': scanner_is_am = atol(buff + 2) < 30000; scanner_start = scanner_is_am ? atol(buff + 2) : (atol(buff + 2) + 5) / 10; break;
-          case 'b': scanner_end   = scanner_is_am ? atol(buff + 2) : (atol(buff + 2) + 5) / 10; return;
+          case 'b': scanner_end   = scanner_is_am ? atol(buff + 2) : (atol(buff + 2) + 5) / 10; break;
           case 'c': scanner_step  = scanner_is_am ? max(1L, atol(buff + 2)) : max(1L, (atol(buff + 2) + 5) / 10); break;
           case 'f':
             scanner_filter = atol(buff + 2);
@@ -948,6 +1003,25 @@ void XDRGTKRoutine() {
         radio.setVolume(VolSet);
         radio.setSoftmuteFM(softmutefm);
         radio.setSoftmuteAM(softmuteam);
+        {                                                                 // Restore what the client may have changed without persisting it
+          if (MPXsetbyXDR) {
+            radio.setAudio(EEPROM.readByte(EE_BYTE_AUDIOMODE));
+            MPXsetbyXDR = false;
+          }
+          bool storedstereo = EEPROM.readByte(EE_BYTE_STEREO);
+          if (StereoToggle != storedstereo) {
+            StereoToggle = !storedstereo;                                 // doStereoToggle() flips it to the stored value
+            doStereoToggle();
+          }
+          if (tunemode == TUNE_MAN) stepsize = EEPROM.readByte(EE_BYTE_STEPSIZE); else stepsize = 0;
+          if (!screenmute) ShowStepSize();
+          radio.setDeemphasis(fmdeemphasis);
+          if (band < BAND_GAP) radio.setAGC(fmagc); else radio.setAMAGC(amagc);
+          BWsetFM = EEPROM.readByte(EE_BYTE_BWSET_FM);
+          BWsetAM = EEPROM.readByte(EE_BYTE_BWSET_AM);
+          BWset = band < BAND_GAP ? BWsetFM : BWsetAM;
+          doBW();
+        }
         if (!usesquelch) radio.setUnMute();
         if (XDRGTKMuteScreen) MuteScreen(0);
         break;

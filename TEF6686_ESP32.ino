@@ -160,7 +160,7 @@ bool memreset;
 bool memtune;
 bool menu;
 bool menuopen;
-bool mwstepsize;
+bool lwmwstepsize;
 #ifdef HAS_AIR_BAND
 bool airstepsize;
 #endif
@@ -305,7 +305,7 @@ byte tot;
 byte tunemode;
 byte unit;
 byte spispeed;
-char buff[16];
+char buff[17];                      // 16 command characters plus the terminating NUL
 char eonpicodeold[20][6];
 char programTypePrevious[18];
 char rabbitearstime[100][21];
@@ -325,12 +325,12 @@ int BarSignificantColor;
 int BarInsignificantColor;
 int BatteryValueColor;
 int BatteryValueColorSmooth;
-int batupdatetimer;
+unsigned long batupdatetimer;
 int berPercentold;
 int BWAutoColor;
 int BWAutoColorSmooth;
 int BWOld;
-int bwupdatetimer;
+unsigned long bwupdatetimer;
 int DeEmphasis;
 int DisplayedSegments;
 int ForceMono;
@@ -347,7 +347,7 @@ int ModBarInsignificantColor;
 int ModBarSignificantColor;
 int MStatusold;
 bool modLevelForceRedraw = true;
-int offsetupdatetimer;
+unsigned long offsetupdatetimer;
 int OStatusold;
 int peakholdold;
 int peakholdtimer;
@@ -364,15 +364,15 @@ int StereoColorSmooth;
 int WifiColorHigh;
 int WifiColorLow;
 int SquelchShow;
-int rotary;
-int rotarycounter;
-int rotarycounteraccelerator;
+volatile int rotary;                        // Written by the encoder interrupt handler
+volatile int rotarycounter;
+volatile int rotarycounteraccelerator;
 int rssi;
 int rssiold = 200;
 int scanner_filter;
 int SecondaryColor;
 int SecondaryColorSmooth;
-int SNRupdatetimer;
+unsigned long SNRupdatetimer;
 int Sqstatusold;
 int Squelch;
 static bool squelchSampled;
@@ -522,7 +522,7 @@ unsigned long rtplusticker;
 unsigned long rtplustickerhold;
 unsigned long rtticker;
 unsigned long rttickerhold;
-unsigned long rotarytimer;
+volatile unsigned long rotarytimer;
 unsigned long scantimer;
 unsigned long screensavertimer;
 unsigned long signalstatustimer;
@@ -694,6 +694,8 @@ static bool readKeypadInputs(uint16_t &raw) {
   return true;
 }
 
+void IRAM_ATTR read_encoder();
+
 void setup() {
   speechReserve();
   WRITE_PERI_REG(RTC_CNTL_BROWN_OUT_REG, 0);
@@ -820,7 +822,7 @@ void setup() {
   nowToggleSWMIBand = EEPROM.readByte(EE_BYTE_BANDAUTOSW);
   radio.rds.fastps = EEPROM.readByte(EE_BYTE_FASTPS);
   tot = EEPROM.readByte(EE_BYTE_TOT);
-  mwstepsize = EEPROM.readByte(EE_BYTE_MWREGION);
+  lwmwstepsize = EEPROM.readByte(EE_BYTE_MWREGION);
 #ifdef HAS_AIR_BAND
   airstepsize = EEPROM.readByte(EE_BYTE_AIRSTEPSIZE);
 #endif
@@ -869,8 +871,8 @@ void setup() {
 
   LWLowEdgeSet = FREQ_LW_LOW_EDGE_MIN;
   LWHighEdgeSet = FREQ_LW_HIGH_EDGE_MAX;
-  MWLowEdgeSet = mwstepsize == false ? FREQ_MW_LOW_EDGE_MIN_9K : FREQ_MW_LOW_EDGE_MIN_10K;
-  MWHighEdgeSet = mwstepsize == false ? FREQ_MW_HIGH_EDGE_MAX_9K : FREQ_MW_HIGH_EDGE_MAX_10K;
+  MWLowEdgeSet = lwmwstepsize == false ? FREQ_MW_LOW_EDGE_MIN_9K : FREQ_MW_LOW_EDGE_MIN_10K;
+  MWHighEdgeSet = lwmwstepsize == false ? FREQ_MW_HIGH_EDGE_MAX_9K : FREQ_MW_HIGH_EDGE_MAX_10K;
   SWLowEdgeSet = FREQ_SW_LOW_EDGE_MIN;
   SWHighEdgeSet = FREQ_SW_HIGH_EDGE_MAX;
   LowEdgeOIRTSet = FREQ_FM_OIRT_START;
@@ -891,6 +893,7 @@ void setup() {
   }
 
   if (USBmode) Serial.begin(19200); else Serial.begin(115200);
+  Serial.setTimeout(100);                                                                       // readStringUntil() waits at most 100 ms for a line end
 
   if (iMSset && EQset) iMSEQ = 2;
   else if (!iMSset && EQset) iMSEQ = 3;
@@ -913,7 +916,7 @@ void setup() {
       }
       break;
     case BAND_OIRT:
-      if (frequency % FREQ_OIRT_STEP_30K != 2) {
+      if (frequency_OIRT % FREQ_OIRT_STEP_30K != 2) {
         Round30K(frequency_OIRT);
       }
       break;
@@ -1843,7 +1846,8 @@ void loop() {
       udplogtimer = millis();
     }
 
-    if (millis() >= NTPtimer + 1800000) {
+    // Every 30 minutes, or sooner after a failed sync (see ntpInterval).
+    if (millis() - NTPtimer >= ntpInterval()) {
       NTPupdate();
       NTPtimer = millis();
     }
@@ -3264,7 +3268,7 @@ void ToggleSWMIBand(bool frequencyup) {
         SWMIBandPos = SW_MI_BAND_11M;
         SWMIBandPosold = SWMIBandPos;
         SWMIBandstring = (String) "" + SWMIBandPos + " m";
-        frequency_AM = frequency_MIBand_11M == 0 ? FREQ_SW_49M_END : frequency_MIBand_11M;
+        frequency_AM = frequency_MIBand_11M == 0 ? FREQ_SW_11M_END : frequency_MIBand_11M;
       }
       radio.SetFreqAM(frequency_AM);
       frequency_SW = frequency_AM;
@@ -3452,8 +3456,10 @@ void doStereoToggle() {
     Stereostatusold = false;
     StereoToggle = true;
   }
-  EEPROM.writeByte(EE_BYTE_STEREO, StereoToggle);
-  EEPROM.commit();
+  if (!XDRGTKUSB && !XDRGTKTCP) {                                                               // Remote clients toggle freely; the user's own setting stays in EEPROM
+    EEPROM.writeByte(EE_BYTE_STEREO, StereoToggle);
+    EEPROM.commit();
+  }
   cueOnOff(StereoToggle);
 }
 
@@ -3562,8 +3568,8 @@ void ModeButtonPress() {
           CheckBandForbiddenFM();
           CheckBandForbiddenAM();
           if (!usesquelch) radio.setUnMute();
-          MWLowEdgeSet = mwstepsize == false ? FREQ_MW_LOW_EDGE_MIN_9K : FREQ_MW_LOW_EDGE_MIN_10K;
-          MWHighEdgeSet = mwstepsize == false ? FREQ_MW_HIGH_EDGE_MAX_9K : FREQ_MW_HIGH_EDGE_MAX_10K;
+          MWLowEdgeSet = lwmwstepsize == false ? FREQ_MW_LOW_EDGE_MIN_9K : FREQ_MW_LOW_EDGE_MIN_10K;
+          MWHighEdgeSet = lwmwstepsize == false ? FREQ_MW_HIGH_EDGE_MAX_9K : FREQ_MW_HIGH_EDGE_MAX_10K;
           doBandSelectionFM();
           doBandSelectionAM();
           screensavertimer = millis();
@@ -3673,13 +3679,13 @@ void RoundStep() {//todo air
     radio.SetFreq(frequency_OIRT);
   } else {
     if (band == BAND_LW) {
-      unsigned int freq = frequency_AM / (mwstepsize == false ? FREQ_MW_STEP_9K : FREQ_MW_STEP_10K);
-      frequency_AM = freq * (mwstepsize == false ? FREQ_MW_STEP_9K : FREQ_MW_STEP_10K);
+      unsigned int freq = frequency_AM / (lwmwstepsize == false ? FREQ_MW_STEP_9K : FREQ_MW_STEP_10K);
+      frequency_AM = freq * (lwmwstepsize == false ? FREQ_MW_STEP_9K : FREQ_MW_STEP_10K);
       frequency_LW = frequency_AM;
       radio.SetFreqAM(frequency_AM);
     } else if (band == BAND_MW) {
-      unsigned int freq = frequency_AM / (mwstepsize == false ? FREQ_MW_STEP_9K : FREQ_MW_STEP_10K);
-      frequency_AM = freq * (mwstepsize == false ? FREQ_MW_STEP_9K : FREQ_MW_STEP_10K);
+      unsigned int freq = frequency_AM / (lwmwstepsize == false ? FREQ_MW_STEP_9K : FREQ_MW_STEP_10K);
+      frequency_AM = freq * (lwmwstepsize == false ? FREQ_MW_STEP_9K : FREQ_MW_STEP_10K);
       frequency_MW = frequency_AM;
       radio.SetFreqAM(frequency_AM);
     } else if (band == BAND_SW) {
@@ -3707,6 +3713,8 @@ void ButtonPress() {
       BuildDisplay();
       freq_in = 0;
       SelectBand();
+      while (digitalRead(ROTARY_BUTTON) == LOW) delay(50);
+      return;                      // Closing the screen is the whole action; do not also change the step size or arm a memory store
     }
     if (!BWtune && !freqkeypadtune && !freqBandPicker && !menu) {
       if (tunemode == TUNE_MEM) {
@@ -3872,7 +3880,7 @@ void KeyUp() {
             break;
         }
         if (XDRGTKUSB || XDRGTKTCP) {
-          if (band == BAND_FM) DataPrint("M0\nT" + String(frequency * 10) + "\n"); else if (band == BAND_OIRT) DataPrint("M0\nT" + String(frequency_OIRT * 10) + "\n"); else DataPrint("M1\nT" + String(frequency_AM) + "\n");
+          AnnounceFreq();
         }
         if (!memorystore) {
           if (!memtune) radio.clearRDS(fullsearchrds);
@@ -3953,7 +3961,7 @@ void KeyDown() {
             break;
         }
         if (XDRGTKUSB || XDRGTKTCP) {
-          if (band == BAND_FM) DataPrint("M0\nT" + String(frequency * 10) + "\n"); else if (band == BAND_OIRT) DataPrint("M0\nT" + String(frequency_OIRT * 10) + "\n"); else DataPrint("M1\nT" + String(frequency_AM) + "\n");
+          AnnounceFreq();
         }
         if (!memorystore) {
           if (!memtune) radio.clearRDS(fullsearchrds);
@@ -4091,7 +4099,7 @@ void DoMemoryPosTune() {
   }
 
   if (RDSSPYUSB) Serial.print("G:\r\nRESET-------\r\n\r\n");
-  if (RDSSPYTCP) RemoteClient.print("G:\r\nRESET-------\r\n\r\n");
+  if (RDSSPYTCP) TcpPrint("G:\r\nRESET-------\r\n\r\n");
   if (XDRGTKUSB || XDRGTKTCP) DataPrint("T" + String((frequency + ConverterSet * 100) * 10) + "\n");
 
   String stationText = "";
@@ -4292,7 +4300,7 @@ void ShowSignalLevel() {
   US = SAvg5 / 10;
 
   if (!screenmute) {
-    if (millis() >= SNRupdatetimer + TIMER_SNR_TIMER) {
+    if (millis() - SNRupdatetimer >= TIMER_SNR_TIMER) {
       SNRupdatetimer = millis();
       if (!advancedRDS) {
         if (CN > (CNold + 1) || CN < (CNold - 1)) {
@@ -4450,7 +4458,7 @@ void ShowStereoStatus() {
 
 void ShowOffset() {
   if (OStatus != OStatusold) {
-    if (millis() >= offsetupdatetimer + TIMER_OFFSET_TIMER) {
+    if (millis() - offsetupdatetimer >= TIMER_OFFSET_TIMER) {
       offsetupdatetimer = millis();
     } else {
       return;
@@ -4536,7 +4544,7 @@ void ShowOffset() {
 }
 
 void ShowBW() {
-  if (!BWtune && !freqkeypadtune && !freqBandPicker && millis() >= bwupdatetimer + TIMER_BW_TIMER) {
+  if (!BWtune && !freqkeypadtune && !freqBandPicker && millis() - bwupdatetimer >= TIMER_BW_TIMER) {
     bwupdatetimer = millis();
   } else {
     if (!BWtune && !freqkeypadtune && !freqBandPicker) return;
@@ -4931,7 +4939,7 @@ void doBW() {
       case 16: radio.setFMBandw(311); break;
     }
     BWsetFM = BWset;
-    if (!BWtune) EEPROM.writeByte(EE_BYTE_BWSET_FM, BWsetFM);
+    if (!BWtune && !XDRGTKUSB && !XDRGTKTCP) EEPROM.writeByte(EE_BYTE_BWSET_FM, BWsetFM);   // Remote clients do not overwrite the stored setting
 
     if ((XDRGTKUSB || XDRGTKTCP) && !XDRScan) {
       switch (BWset) {
@@ -4964,7 +4972,7 @@ void doBW() {
       case 4: radio.setAMBandw(amWide ? 16 : 8); break;   // wide: ask past the documented 8 kHz (the chip may round it)
     }
     BWsetAM = BWset;
-    if (!BWtune) EEPROM.writeByte(EE_BYTE_BWSET_AM, BWsetAM);
+    if (!BWtune && !XDRGTKUSB && !XDRGTKTCP) EEPROM.writeByte(EE_BYTE_BWSET_AM, BWsetAM);
   }
   updateBW();
   BWreset = true;
@@ -5303,9 +5311,12 @@ void ShowBattery() {
     return;
   }
 
-  float v = analogReadMilliVolts(BATTERY_PIN) * 0.002; // assume a half divider
-  battery = map(constrain(v, BAT_LEVEL_EMPTY, BAT_LEVEL_FULL), BAT_LEVEL_EMPTY, BAT_LEVEL_FULL, 0, BAT_LEVEL_STAGE);
-  byte batteryprobe = map(constrain(v, BAT_LEVEL_EMPTY, BAT_LEVEL_FULL), BAT_LEVEL_EMPTY, BAT_LEVEL_FULL, 0, 20);
+  long mv = analogReadMilliVolts(BATTERY_PIN) * 2;      // assume a half divider; map() works on integers, so stay in millivolts
+  float v = mv / 1000.0;
+  const long mvEmpty = BAT_LEVEL_EMPTY * 1000;
+  const long mvFull = BAT_LEVEL_FULL * 1000;
+  battery = map(constrain(mv, mvEmpty, mvFull), mvEmpty, mvFull, 0, BAT_LEVEL_STAGE);
+  byte batteryprobe = map(constrain(mv, mvEmpty, mvFull), mvEmpty, mvFull, 0, 20);
 
   if (batteryold != batteryprobe) {
     if (batterydetect) {
@@ -5323,21 +5334,19 @@ void ShowBattery() {
       }
     }
     batteryold = batteryprobe;
+  }
 
-    if (batterydetect) {
-      float vPer = constrain((v - BATTERY_LOW_VALUE) / (BATTERY_FULL_VALUE - BATTERY_LOW_VALUE), 0.0, 1.0) * 100;
+  if (batterydetect) {                                   // The text is refreshed independently of the bar segments
+    float vPer = constrain((v - BATTERY_LOW_VALUE) / (BATTERY_FULL_VALUE - BATTERY_LOW_VALUE), 0.0, 1.0) * 100;
 
-      if (fabs(v - batteryVold) > 0.05 && batteryoptions == BATTERY_VALUE) {
-        tftPrint(ALEFT, String(v, 2) + "V", 279, 9, BatteryValueColor, BatteryValueColorSmooth, 16);
-        batteryVold = v;
-      } else if (int(vPer) != int(vPerold) && batteryoptions == BATTERY_PERCENT && abs(vPer - vPerold) > 0.5) {
-        tftPrint(ALEFT, String(vPer, 0) + "%", 279, 9, BatteryValueColor, BatteryValueColorSmooth, 16);
-        vPerold = vPer;
-      }
+    if (batteryoptions == BATTERY_VALUE && fabs(v - batteryVold) > 0.05) {
+      tftPrint(ALEFT, String(v, 2) + "V", 279, 9, BatteryValueColor, BatteryValueColorSmooth, 16);
+      batteryVold = v;
+    } else if (batteryoptions == BATTERY_PERCENT && fabs(vPer - vPerold) >= 1.0) {
+      tftPrint(ALEFT, String(vPer, 0) + "%", 279, 9, BatteryValueColor, BatteryValueColorSmooth, 16);
+      vPerold = vPer;
     }
   }
-  batteryVold = 0;
-  vPerold = 0;
 }
 
 void CheckBatteryWarning() {
@@ -5362,7 +5371,7 @@ void CheckBatteryWarning() {
 
 void DataPrint(String string) {
   if (XDRGTKUSB) Serial.print(string);
-  if (XDRGTKTCP) RemoteClient.print(string);
+  if (XDRGTKTCP) TcpPrint(string);
 }
 
 void TuneUp() {
@@ -5372,16 +5381,16 @@ void TuneUp() {
   if (stepsize == 0) {
     if (band > BAND_GAP) {
       if (frequency_AM <= MWHighEdgeSet && frequency_AM >= MWLowEdgeSet) {
-        if (!mwstepsize) {
+        if (!lwmwstepsize) {
           temp = FREQ_MW_STEP_9K;
           frequency_AM = (frequency_AM / FREQ_MW_STEP_9K) * FREQ_MW_STEP_9K;
-        } else if (mwstepsize) {
+        } else if (lwmwstepsize) {
           temp = FREQ_MW_STEP_10K;
           frequency_AM = (frequency_AM / FREQ_MW_STEP_10K) * FREQ_MW_STEP_10K;
         }
-      } else if (frequency_AM < MWLowEdgeSet) {
-        temp = FREQ_MW_STEP_9K;
-        frequency_AM = (frequency_AM / FREQ_MW_STEP_9K) * FREQ_MW_STEP_9K;
+      } else if (frequency_AM < MWLowEdgeSet) {                                            // LW follows the MW region setting
+        temp = lwmwstepsize ? FREQ_MW_STEP_10K : FREQ_MW_STEP_9K;
+        frequency_AM = (frequency_AM / temp) * temp;
       } else if (frequency_AM <= SWHighEdgeSet && frequency_AM >= SWLowEdgeSet) {
         temp = FREQ_SW_STEP_5K;
         frequency_AM = (frequency_AM / FREQ_SW_STEP_5K) * FREQ_SW_STEP_5K;
@@ -5414,7 +5423,7 @@ void TuneUp() {
   if (band == BAND_FM) {
     frequency += temp;
     if (scandxmode) {
-      while (IsFrequencyUsed(frequency) || presets[memorypos].band != BAND_FM) {
+      while (IsFrequencyUsed(frequency)) {
         frequency += temp;
       }
     }
@@ -5430,7 +5439,7 @@ void TuneUp() {
   } else if (band == BAND_OIRT) {
     frequency_OIRT += temp;
     if (scandxmode) {
-      while (IsFrequencyUsed(frequency_OIRT) || presets[memorypos].band != BAND_OIRT) {
+      while (IsFrequencyUsed(frequency_OIRT)) {
         frequency_OIRT += temp;
       }
     }
@@ -5478,7 +5487,7 @@ void TuneUp() {
 #endif
   radio.clearRDS(fullsearchrds);
   if (RDSSPYUSB) Serial.print("G:\r\nRESET-------\r\n\r\n");
-  if (RDSSPYTCP) RemoteClient.print("G:\r\nRESET-------\r\n\r\n");
+  if (RDSSPYTCP) TcpPrint("G:\r\nRESET-------\r\n\r\n");
 }
 
 void TuneDown() {
@@ -5487,17 +5496,17 @@ void TuneDown() {
   unsigned int temp = 0;
   if (stepsize == 0) {
     if (band > BAND_GAP) {
-      if (frequency_AM < MWHighEdgeSet && frequency_AM > MWLowEdgeSet) {
-        if (!mwstepsize) {
+      if (frequency_AM <= MWHighEdgeSet && frequency_AM >= MWLowEdgeSet) {                 // Inclusive edges, same as TuneUp
+        if (!lwmwstepsize) {
           temp = FREQ_MW_STEP_9K;
           frequency_AM = (frequency_AM / FREQ_MW_STEP_9K) * FREQ_MW_STEP_9K;
-        } else if (mwstepsize) {
+        } else if (lwmwstepsize) {
           temp = FREQ_MW_STEP_10K;
           frequency_AM = (frequency_AM / FREQ_MW_STEP_10K) * FREQ_MW_STEP_10K;
         }
-      } else if (frequency_AM < MWLowEdgeSet) {
-        temp = FREQ_MW_STEP_9K;
-        frequency_AM = (frequency_AM / FREQ_MW_STEP_9K) * FREQ_MW_STEP_9K;
+      } else if (frequency_AM < MWLowEdgeSet) {                                            // LW follows the MW region setting
+        temp = lwmwstepsize ? FREQ_MW_STEP_10K : FREQ_MW_STEP_9K;
+        frequency_AM = (frequency_AM / temp) * temp;
       } else {
         temp = FREQ_SW_STEP_5K;
         frequency_AM = (frequency_AM / FREQ_SW_STEP_5K) * FREQ_SW_STEP_5K;
@@ -5566,7 +5575,7 @@ void TuneDown() {
   }
   radio.clearRDS(fullsearchrds);
   if (RDSSPYUSB) Serial.print("G:\r\nRESET-------\r\n\r\n");
-  if (RDSSPYTCP) RemoteClient.print("G:\r\nRESET-------\r\n\r\n");
+  if (RDSSPYTCP) TcpPrint("G:\r\nRESET-------\r\n\r\n");
 }
 
 void EdgeBeeper() {
@@ -5603,7 +5612,7 @@ void Seek(bool mode) {
 
   ShowFreq(0);
   if (XDRGTKUSB || XDRGTKTCP) {
-    if (band == BAND_FM) DataPrint("M0\nT" + String(frequency * 10) + "\n"); else if (band == BAND_OIRT) DataPrint("M0\nT" + String(frequency_OIRT * 10) + "\n"); else DataPrint("M1\nT" + String(frequency_AM) + "\n");
+    AnnounceFreq();
   }
 
   if (band < BAND_GAP) {
@@ -5618,7 +5627,7 @@ void Seek(bool mode) {
     } else {
       seek = true;
       if (RDSSPYUSB) Serial.print("G:\r\nRESET-------\r\n\r\n");
-      if (RDSSPYTCP) RemoteClient.print("G:\r\nRESET-------\r\n\r\n");
+      if (RDSSPYTCP) TcpPrint("G:\r\nRESET-------\r\n\r\n");
     }
   } else {
     radio.getStatusAM(SStatus, USN, WAM, OStatus, BW, MStatus, CN);
@@ -5694,12 +5703,12 @@ void read_encoder() {
   } else {
     if (encval > 3) {
       if (rotarymode) rotary = -1; else rotary = 1;
-      rotarycounter++;
+      rotarycounter = rotarycounter + 1;
       rotarytimer = millis();
       encval = 0;
     } else if (encval < -3) {
       if (rotarymode) rotary = 1; else rotary = -1;
-      rotarycounter++;
+      rotarycounter = rotarycounter + 1;
       rotarytimer = millis();
       encval = 0;
     }
@@ -5808,8 +5817,6 @@ void DefaultSettings() {
   EEPROM.writeByte(EE_BYTE_FM_NB, 0);
   EEPROM.writeByte(EE_BYTE_AUDIOMODE, 0);
   EEPROM.writeByte(EE_BYTE_TOUCH_ROTATING, 0);
-  EEPROM.writeUInt(EE_UINT16_LOWEDGEOIRTSET, 0);
-  EEPROM.writeUInt(EE_UINT16_HIGHEDGEOIRTSET, 0);
   EEPROM.writeByte(EE_BYTE_POWEROPTIONS, 1);
   EEPROM.writeByte(EE_BYTE_CURRENTTHEME, 0);
   EEPROM.writeByte(EE_BYTE_FMDEFAULTSTEPSIZE, 1);
@@ -6102,8 +6109,6 @@ void endMenu() {
   EEPROM.writeByte(EE_BYTE_FM_NB, fmnb);
   EEPROM.writeByte(EE_BYTE_AUDIOMODE, audiomode);
   EEPROM.writeByte(EE_BYTE_TOUCH_ROTATING, touchrotating);
-  EEPROM.writeUInt(EE_UINT16_LOWEDGEOIRTSET, LowEdgeOIRTSet);
-  EEPROM.writeUInt(EE_UINT16_HIGHEDGEOIRTSET, HighEdgeOIRTSet);
   EEPROM.writeByte(EE_BYTE_HARDWARE_MODEL, hardwaremodel);
   EEPROM.writeByte(EE_BYTE_POWEROPTIONS, poweroptions);
   EEPROM.writeByte(EE_BYTE_CURRENTTHEME, CurrentTheme);
@@ -6122,7 +6127,7 @@ void endMenu() {
   EEPROM.writeByte(EE_BYTE_FM_DEEMPHASIS, fmdeemphasis);
   EEPROM.writeByte(EE_BYTE_FASTPS, radio.rds.fastps);
   EEPROM.writeByte(EE_BYTE_TOT, tot);
-  EEPROM.writeByte(EE_BYTE_MWREGION, mwstepsize);
+  EEPROM.writeByte(EE_BYTE_MWREGION, lwmwstepsize);
 #ifdef HAS_AIR_BAND
   EEPROM.writeByte(EE_BYTE_AIRSTEPSIZE, airstepsize);
 #endif
@@ -6163,6 +6168,7 @@ void endMenu() {
   Serial.end();
   if (wifi) remoteip = IPAddress (WiFi.localIP()[0], WiFi.localIP()[1], WiFi.localIP()[2], subnetclient);
   if (USBmode) Serial.begin(19200); else Serial.begin(115200);
+  Serial.setTimeout(100);                                                                       // readStringUntil() waits at most 100 ms for a line end
 
   leave = true;
   PSSprite.unloadFont();
@@ -6431,7 +6437,7 @@ uint8_t doAutoMemory(uint16_t startfreq, uint16_t stopfreq, uint8_t startmem, ui
       percentold = percent;
     }
     if (digitalRead(MODEBUTTON) == LOW) {
-      while (digitalRead(MODEBUTTON)) delay(50);
+      while (digitalRead(MODEBUTTON) == LOW) delay(50);
       error = 2;
       stopScanning = true;
       break;
@@ -6470,11 +6476,16 @@ void doBandToggle() {
     radio.clearRDS(fullsearchrds);
     StoreFrequency();
     SelectBand();
+    // Position tick for the new band; in morse mode the band letter follows instead.
+#ifdef HAS_AIR_BAND
+    constexpr byte bandCount = 6;
+#else
+    constexpr byte bandCount = 5;
+#endif
+    if (audiofeedback != AUDIO_MORSE) cuePosition(band < BAND_GAP ? band : band - 1, bandCount);
     MorseFrequency(true);
     if (XDRGTKUSB || XDRGTKTCP) {
-      if (band == BAND_FM) DataPrint("M0\nT" + String(frequency * 10) + "\n");
-      else if (band == BAND_OIRT) DataPrint("M0\nT" + String(frequency_OIRT * 10) + "\n");
-      else DataPrint("M1\nT" + String(frequency_AM) + "\n");
+      AnnounceFreq();
     }
   } else {
     scanmodeold = tunemode;
@@ -6670,7 +6681,7 @@ void ApplyBandMatch(byte b, int freq) {
   }
   radio.clearRDS(fullsearchrds);
   if (RDSSPYUSB) Serial.print("G:\r\nRESET-------\r\n\r\n");
-  if (RDSSPYTCP) RemoteClient.print("G:\r\nRESET-------\r\n\r\n");
+  if (RDSSPYTCP) TcpPrint("G:\r\nRESET-------\r\n\r\n");
 }
 
 // Returns 0 = rejected, 1 = applied, 2 = band picker popup opened for an ambiguous entry.
@@ -6723,7 +6734,7 @@ int TuneFreq(int temp) {
     if (audiofeedback) EdgeBeeper();
     radio.clearRDS(fullsearchrds);
     if (RDSSPYUSB) Serial.print("G:\r\nRESET-------\r\n\r\n");
-    if (RDSSPYTCP) RemoteClient.print("G:\r\nRESET-------\r\n\r\n");
+    if (RDSSPYTCP) TcpPrint("G:\r\nRESET-------\r\n\r\n");
     return 0;
   }
 
@@ -6830,9 +6841,7 @@ void FreqKeypadConfirm() {
     CancelFreqEntry();
     store = true;
     if (XDRGTKUSB || XDRGTKTCP) {
-      if (band == BAND_FM) DataPrint("M0\nT" + String(frequency * 10) + "\n");
-      else if (band == BAND_OIRT) DataPrint("M0\nT" + String(frequency_OIRT * 10) + "\n");
-      else DataPrint("M1\nT" + String(frequency_AM) + "\n");
+      AnnounceFreq();
     }
     return;
   }
@@ -7027,7 +7036,7 @@ void NumpadProcess(int num) {
         int result = TuneFreq(freq_in);
         if (result == 1) {
           if (XDRGTKUSB || XDRGTKTCP) {
-            if (band == BAND_FM) DataPrint("M0\nT" + String(frequency * 10) + "\n"); else if (band == BAND_OIRT) DataPrint("M0\nT" + String(frequency_OIRT * 10) + "\n"); else DataPrint("M1\nT" + String(frequency_AM) + "\n");
+            AnnounceFreq();
           }
           if (!memorystore) {
             if (!memtune) radio.clearRDS(fullsearchrds);

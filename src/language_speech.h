@@ -172,7 +172,7 @@ static const char* const myLanguage[2][387] PROGMEM = {
     "Identifier", // 166
     "Purchase", // 167
     "Get data", // 168
-    "MW default stepsize", // 169
+    "LW/MW default step", // 169
     "Tangerine", // 170
     "Ocean", // 171
     "Indigo", // 172
@@ -561,7 +561,7 @@ static const char* const myLanguage[2][387] PROGMEM = {
     "Identyfikator", // 166
     "Zakup", // 167
     "Pobierz dane", // 168
-    "Domyślny krok MW", // 169
+    "Domyślny krok LW/MW", // 169
     "Mandarynka", // 170
     "Ocean", // 171
     "Indygo", // 172

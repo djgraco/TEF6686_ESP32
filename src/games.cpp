@@ -4,7 +4,7 @@
 #include "audiocues.h"
 #include <EEPROM.h>
 
-extern int rotary;
+extern volatile int rotary;
 extern void tftReplace(int8_t offset, const String & textold, const String & text, int16_t x, int16_t y, int color, int smoothcolor, int background, uint8_t fontsize);
 
 // ============================================================================ shared
@@ -182,10 +182,10 @@ struct HallOfFame {
   }
 };
 
-static HallOfFame snakeFame = {EE_SNAKE_SCORES};
-static HallOfFame tetrisFame = {EE_TETRIS_SCORES};
-static HallOfFame tefmanFame = {EE_TEFMAN_SCORES};
-static HallOfFame invadersFame = {EE_INVADERS_SCORES};
+static HallOfFame snakeFame = {EE_SNAKE_SCORES, {}};
+static HallOfFame tetrisFame = {EE_TETRIS_SCORES, {}};
+static HallOfFame tefmanFame = {EE_TEFMAN_SCORES, {}};
+static HallOfFame invadersFame = {EE_INVADERS_SCORES, {}};
 
 // ============================================================================ snake
 namespace snake {
@@ -402,6 +402,7 @@ static void addWalls() {
   for (byte n = 0; n < WALLS_PER_LEVEL; n++) {
     byte x, y;
     freeCell(x, y, true);
+    if (x == 255) break;                       // No free cell left
     grid[x][y] = WALL;
     drawWall(x, y);
   }

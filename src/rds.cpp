@@ -254,7 +254,7 @@ void ShowAdvancedRDS() {
     hastmcold = radio.rds.hasTMC;
   }
 
-  rdsreset = false;
+  // rdsreset is cleared by ShowErrors(), which GetData() calls after this function
 }
 
 void doAF() {
@@ -263,16 +263,16 @@ void doAF() {
       Udp.beginPacket(remoteip, 9030);
       Udp.print("from=TEF_tuner_" + String(stationlistid, DEC) + ";AF=");
 
-      for (byte af_scan = 0; af_scan < radio.af_counter; af_scan++) {
-        if (wifi) {
-          if ((radio.af[af_scan].frequency - 8750) / 10 < 0x10) {
-            Udp.print("0");
-          }
-          Udp.print(String((radio.af[af_scan].frequency - 8750) / 10, HEX));
-        }
+      byte afsent = 0;
+      for (byte af_scan = 0; af_scan < radio.af_counter && afsent < 25; af_scan++) {
+        int afcode = ((int)radio.af[af_scan].frequency - 8750) / 10;        // AF code 1..204 = 87.6..107.9 MHz
+        if (afcode < 1 || afcode > 204) continue;
+        if (afcode < 0x10) Udp.print("0");
+        Udp.print(String(afcode, HEX));
+        afsent++;
       }
 
-      for (int i = 0; i < 25 - radio.af_counter; i++) Udp.print("00");
+      for (int i = afsent; i < 25; i++) Udp.print("00");
       Udp.endPacket();
     }
     af_counterold = radio.af_counter;
@@ -317,7 +317,7 @@ void readRds() {
   if (!screenmute && !afscreen) {
     if (!RDSstatus) {
       // --- RDS dropout (lost signal) ---
-      if (radio.rds.correctPI != 0 && !dropout) {
+      if (radio.rds.piLocked && !dropout) {
         if (!rdsstatscreen) {
           if (radio.rds.region == 0) {
             tftPrint(ACENTER, PIold, 275, advancedRDS ? 77 : 189,
@@ -436,7 +436,7 @@ void readRds() {
       RDSSPYRDS += F("\r\n\r\n");
 
       if (RDSSPYUSB) Serial.print(RDSSPYRDS);
-      if (RDSSPYTCP) RemoteClient.print(RDSSPYRDS);
+      if (RDSSPYTCP) TcpPrint(RDSSPYRDS);
     }
 
     // XDRGTK output
@@ -458,7 +458,7 @@ void readRds() {
 
       if (XDRGTKRDS != XDRGTKRDSold) {
         uint8_t piError = radio.rds.rdsErr >> 14;
-        if (piError < 3 && radio.rds.correctPI != 0) {                       // Skip while TEF6686::processRDSGroup() is still feeding piBuffer itself (pre-lock), to avoid double-counting the same sample
+        if (piError < 3 && radio.rds.piLocked) {                              // Skip while TEF6686::processRDSGroup() is still feeding piBuffer itself (pre-lock), to avoid double-counting the same sample
           uint8_t piState = radio.rds.piBuffer.add(radio.rds.rdsA, piError);
           if (piState != RdsPiBuffer::STATE_INVALID) {
             DataPrint(F("P"));
@@ -472,6 +472,7 @@ void readRds() {
         DataPrint(XDRGTKRDS);
       }
     }
+    radio.rds.hasCompleteGroup = false;                                       // Consumed; readRDS() only sets it again when a new group arrives
   }
 }
 
@@ -551,10 +552,10 @@ void ShowErrors() {
 
 void showPI() {
   if ((radio.rds.region != 0 && (String(radio.rds.picode) != PIold || radio.rds.stationIDtext != stationIDold || radio.rds.stationStatetext != stationStateold)) || (radio.rds.region == 0 && String(radio.rds.picode) != PIold)) {
-    if (!rdsstatscreen && !afscreen && !radio.rds.rdsAerror && !radio.rds.rdsBerror && !radio.rds.rdsCerror && !radio.rds.rdsDerror && radio.rds.correctPI != 0 && radio.rds.rdsA != radio.rds.correctPI && PIold.length() > 1) {
+    if (!rdsstatscreen && !afscreen && !radio.rds.rdsAerror && !radio.rds.rdsBerror && !radio.rds.rdsCerror && !radio.rds.rdsDerror && radio.rds.piLocked && radio.rds.rdsA != radio.rds.correctPI && PIold.length() > 1) {
       radio.clearRDS(fullsearchrds);
       if (RDSSPYUSB) Serial.print("G:\r\nRESET-------\r\n\r\n");
-      if (RDSSPYTCP) RemoteClient.print("G:\r\nRESET-------\r\n\r\n");
+      if (RDSSPYTCP) TcpPrint("G:\r\nRESET-------\r\n\r\n");
     }
 
     if (!screenmute) {
@@ -748,10 +749,12 @@ void showPS() {
         Udp.print("from=TEF_tuner_" + String(stationlistid, DEC) + ";PS=");
         char PShex[9];
         radio.rds.stationName.toCharArray(PShex, 9);
+        size_t PSlen = strlen(PShex);
         for (int i = 0; i < 8; i++) {
-          if (PShex[i] < 0x10) Udp.print("0");
-          if (PShex[i] == 0x20) PShex[i] = '_';
-          Udp.print(String(PShex[i], HEX));
+          uint8_t c = i < (int)PSlen ? (uint8_t)PShex[i] : 0x20;             // Pad short names with spaces; unsigned so UTF-8 bytes stay two digits
+          if (c == 0x20) c = '_';
+          if (c < 0x10) Udp.print("0");
+          Udp.print(String(c, HEX));
         }
         Udp.endPacket();
       }
@@ -764,7 +767,7 @@ void showPS() {
 
 void showCT() {
   // Temporary string buffers for time and date formatting
-  char timeStr[16];   // Increased buffer size to 16
+  char timeStr[24];   // Room for the worst-case %d expansion in the AM/PM format
   char dateStr[9];    // DD-MM-YY
   time_t t;
 
@@ -981,10 +984,12 @@ void showRadioText() {
 
       char RThex[65];
       radio.rds.stationText.toCharArray(RThex, 65);
+      size_t RTlen = strlen(RThex);
       for (int i = 0; i < 64; i++) {
-        if (RThex[i] < 0x10) Udp.print("0");
-        if (RThex[i] == ' ') RThex[i] = '_';
-        Udp.print(String(RThex[i], HEX));
+        uint8_t c = i < (int)RTlen ? (uint8_t)RThex[i] : 0x20;               // Pad the trimmed text with spaces; unsigned so UTF-8 bytes stay two digits
+        if (c == ' ') c = '_';
+        if (c < 0x10) Udp.print("0");
+        Udp.print(String(c, HEX));
       }
       Udp.endPacket();
     }
@@ -1345,7 +1350,7 @@ void ShowRDSStatistics() {
     int errA = (radio.rds.rdsErr >> 14) & 0x03;
     int errB = ((radio.rds.rdsErr >> 8) & 0b00110000) >> 4;
     int errC = ((radio.rds.rdsErr >> 8) & 0b00001100) >> 2;
-    int errD = (radio.rds.rdsErr & 0b00000011);
+    int errD = ((radio.rds.rdsErr >> 8) & 0b00000011);
 
     // Aggressive weights per error level
     const int weights[4] = {0, 2, 6, 12};

@@ -639,6 +639,7 @@ typedef struct _rds_ {
   char dabafchannel[4];
   unsigned long blockcounter[33];
   uint16_t rdsA, rdsB, rdsC, rdsD, rdsErr, rdsStat, correctPI, rdsplusTag1, rdsplusTag2, PICTlock = 0;
+  bool piLocked = false;    // correctPI has been confirmed; needed because a PI of 0000 is a valid code
   bool psCharError[8];
   bool hasCompleteGroup;
   time_t time;
@@ -794,7 +795,7 @@ class TEF6686 {
     void RDScharConverter(const char* input, wchar_t* output, size_t size, bool under);
     String convertToUTF8(const wchar_t* input);
     String extractUTF8Substring(const String& utf8String, size_t start, size_t length, bool under);
-    String ucs2ToUtf8(const char* ucs2Input);
+    String ucs2ToUtf8(const char* ucs2Input, size_t maxLength);
     bool psUpdateChar(uint8_t position, uint8_t input, uint8_t error, bool commit);
     void processRDSGroup(byte showrdserrors);
     String PSLongtext;
@@ -836,6 +837,7 @@ class TEF6686 {
     bool runningbit;
     bool initrt;
     bool initab;
+    uint16_t rtSegments;                  // RT segments received since the last clear
     bool afinit;
     bool errorfreepi;
     bool rdsAerrorThreshold, rdsBerrorThreshold, rdsCerrorThreshold, rdsDerrorThreshold;

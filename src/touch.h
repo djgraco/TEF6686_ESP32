@@ -13,6 +13,7 @@ extern TEF6686 radio;
 extern bool advancedRDS;
 extern bool afpage;
 extern bool afscreen;
+extern bool rdsstatscreen;
 extern bool batteryWarningActive;
 extern bool batterydetect;
 extern bool wifi;

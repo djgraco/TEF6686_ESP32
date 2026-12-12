@@ -1,6 +1,9 @@
 #include "NTPupdate.h"
 #include "rtc_rx8010.h"
 
+static WiFiUDP ntpUdp;                 // Own socket, so NTP replies and control-protocol packets on port 9031 never get mixed up
+static bool    ntpUdpStarted = false;
+
 // Sends an NTP request packet to the specified server address
 void sendNTPpacket(IPAddress &address) {
   byte packetBuffer[NTP_PACKET_SIZE] = {0}; // Initialize buffer with zeros
@@ -17,19 +20,36 @@ void sendNTPpacket(IPAddress &address) {
   packetBuffer[15] = 52;
 
   // Send the NTP request to port 123 (NTP standard port)
-  Udp.beginPacket(address, 123);
-  Udp.write(packetBuffer, NTP_PACKET_SIZE);
-  Udp.endPacket();
+  ntpUdp.beginPacket(address, 123);
+  ntpUdp.write(packetBuffer, NTP_PACKET_SIZE);
+  ntpUdp.endPacket();
 }
 
 // ---- Non-blocking NTP state machine ----
 
 static uint8_t       _ntpState   = 0;  // 0=idle, 1=waiting for reply
 static unsigned long _ntpSendMs  = 0;
-static const unsigned long NTP_TIMEOUT_MS = 1500;
+static uint8_t       _ntpFailures = 0; // consecutive failed syncs, for the retry back-off
+static const unsigned long NTP_TIMEOUT_MS = 3000;
+
+// Time to wait before the next request: 30 minutes after a good sync. After a failed
+// one 30 s, doubling up to 32 minutes, so a sync that fails right after connecting
+// (DNS not ready yet, no reply in time) is retried soon without hammering the server.
+unsigned long ntpInterval() {
+  if (NTPupdated) return 1800000UL;
+  const uint8_t retryExponent = _ntpFailures > 0 ? _ntpFailures - 1 : 0;
+  return 30000UL << (retryExponent < 6 ? retryExponent : 6);
+}
+
+static void ntpFailed() {
+  NTPupdated = false;
+  radio.rds.ctupdate = true;
+  if (_ntpFailures < 255) _ntpFailures++;
+}
 
 // Starts an NTP request (non-blocking). Call ntpPoll() in loop to process the reply.
 void NTPupdate() {
+  if (_ntpState == 1) return;  // a request is still in flight
   if (!wifi || WiFi.status() != WL_CONNECTED) {
     NTPupdated = false;
     return;
@@ -37,13 +57,18 @@ void NTPupdate() {
 
   IPAddress ntpServerIP;
 
+  if (!ntpUdpStarted) ntpUdpStarted = ntpUdp.begin(localPort);
+  if (!ntpUdpStarted) {
+    ntpFailed();
+    return;
+  }
+
   // Clear any previously received UDP packets
-  while (Udp.parsePacket() > 0);
+  while (ntpUdp.parsePacket() > 0);
 
   // Resolve the NTP server's hostname to its IP address
   if (!WiFi.hostByName(ntpServerName, ntpServerIP)) {
-    NTPupdated = false;
-    radio.rds.ctupdate = true;
+    ntpFailed();
     return;
   }
 
@@ -59,18 +84,20 @@ void ntpPoll() {
 
   byte packetBuffer[NTP_PACKET_SIZE];
 
-  if (Udp.parsePacket() >= NTP_PACKET_SIZE) {
-    Udp.read(packetBuffer, NTP_PACKET_SIZE);
+  int packetSize = ntpUdp.parsePacket();
+  if (packetSize >= NTP_PACKET_SIZE && ntpUdp.remotePort() == 123) {
+    ntpUdp.read(packetBuffer, NTP_PACKET_SIZE);
 
     // Extract "seconds since 1900" from the packet (bytes 40-43)
-    unsigned long secsSince1900 =
-      ((unsigned long)packetBuffer[40] << 24) |
-      ((unsigned long)packetBuffer[41] << 16) |
-      ((unsigned long)packetBuffer[42] << 8)  |
-      (unsigned long)packetBuffer[43];
+    uint64_t secsSince1900 =
+      ((uint32_t)packetBuffer[40] << 24) |
+      ((uint32_t)packetBuffer[41] << 16) |
+      ((uint32_t)packetBuffer[42] << 8)  |
+      (uint32_t)packetBuffer[43];
+    if (secsSince1900 < 2208988800ULL) secsSince1900 += (1ULL << 32);   // NTP era 1 starts on 7 Feb 2036
 
     // Convert to UNIX epoch time (seconds since 1970)
-    time_t currentTime = secsSince1900 - 2208988800UL;
+    time_t currentTime = (time_t)(secsSince1900 - 2208988800ULL);
 
     rtc.setTime(currentTime);
     struct tm *t = localtime(&currentTime);
@@ -78,14 +105,14 @@ void ntpPoll() {
     rtcset = true;
     NTPupdated = true;
     radio.rds.ctupdate = false;
+    _ntpFailures = 0;
     _ntpState = 0;
     return;
   }
 
   // Timeout
   if (millis() - _ntpSendMs >= NTP_TIMEOUT_MS) {
-    NTPupdated = false;
-    radio.rds.ctupdate = true;
+    ntpFailed();
     _ntpState = 0;
   }
 }
